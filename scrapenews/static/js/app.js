@@ -1,4 +1,5 @@
 const searchForm = document.getElementById('search-form');
+if (searchForm) {
   const sourceChecks = [...searchForm.querySelectorAll('input[name="site"]')];
   const selectedCount = document.getElementById('selected-count');
   const submitButton = document.getElementById('submit-button');
@@ -21,6 +22,28 @@ const searchForm = document.getElementById('search-form');
     updateSelectAllLabel();
   }
 
+  const formSteps = [...searchForm.querySelectorAll('[data-form-step]')];
+  const stepIndicators = [...searchForm.querySelectorAll('[data-step-indicator]')];
+  const setActiveStep = step => {
+    formSteps.forEach(panel => { panel.hidden = Number(panel.dataset.formStep) !== step; });
+    stepIndicators.forEach(indicator => {
+      indicator.classList.toggle('is-active', Number(indicator.dataset.stepIndicator) === step);
+    });
+  };
+  searchForm.querySelector('[data-next-step]')?.addEventListener('click', () => {
+    const invalidInput = [...formSteps[0].querySelectorAll('input')].find(input => !input.checkValidity());
+    if (invalidInput) {
+      invalidInput.reportValidity();
+      return;
+    }
+    setActiveStep(2);
+    searchForm.querySelector('.source-section')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+  searchForm.querySelector('[data-previous-step]')?.addEventListener('click', () => {
+    setActiveStep(1);
+    searchForm.querySelector('[name="keyword"]')?.focus();
+  });
+
   searchForm.addEventListener('submit', event => {
     if (!sourceChecks.some(item => item.checked)) {
       event.preventDefault();
@@ -33,6 +56,7 @@ const searchForm = document.getElementById('search-form');
     searchProgress.hidden = false;
     searchForm.setAttribute('aria-busy', 'true');
   });
+}
 
   const timeNode = document.getElementById('current-time');
   const dateNode = document.getElementById('current-date');
@@ -50,21 +74,52 @@ const searchForm = document.getElementById('search-form');
   updateJakartaClock();
   window.setInterval(updateJakartaClock, 60_000);
 
+  document.querySelector('[data-open-history]')?.addEventListener('click', () => {
+    document.getElementById('search-history').open = true;
+  });
+
   const resultRows = [...document.querySelectorAll('.result-row')];
   const paginationBar = document.getElementById('results-pagination');
   const paginationSummary = document.getElementById('pagination-summary');
   const paginationControls = document.getElementById('pagination-controls');
   const platformFilters = [...document.querySelectorAll('[data-platform-filter]')];
-  const pageSize = 10;
+  const searchInput = document.getElementById('results-search');
+  const pageSizeSelect = document.getElementById('results-page-size');
+  const resetButton = document.getElementById('reset-results-table');
+  const tableStatus = document.getElementById('table-status');
+  const noResults = document.getElementById('table-no-results');
+  const sortButtons = [...document.querySelectorAll('[data-sort]')];
+  let pageSize = Number(pageSizeSelect?.value || 10);
   const visiblePageCount = 4;
   if (paginationBar && resultRows.length) {
     let currentPage = 1;
     let activePlatform = '';
+    let query = '';
+    let sortKey = '';
+    let sortDirection = 'asc';
+
+    const cellValue = (row, key) => {
+      const cells = row.cells;
+      const values = { source: cells[1], date: cells[2], scraped: cells[3], title: cells[4], score: cells[5] };
+      const text = values[key]?.textContent.trim() || '';
+      return key === 'score' ? Number.parseInt(text, 10) || 0 : text.toLocaleLowerCase('id-ID');
+    };
+
+    const updateResetButton = () => {
+      resetButton.hidden = !activePlatform && !query && !sortKey && pageSize === 10;
+    };
 
     const renderPage = () => {
-      const filteredRows = activePlatform
+      let filteredRows = activePlatform
         ? resultRows.filter(row => row.querySelector('.platform-tag')?.textContent.trim() === activePlatform)
         : resultRows;
+      if (query) filteredRows = filteredRows.filter(row => row.textContent.toLocaleLowerCase('id-ID').includes(query));
+      if (sortKey) {
+        filteredRows = [...filteredRows].sort((a, b) => cellValue(a, sortKey).localeCompare
+          ? cellValue(a, sortKey).localeCompare(cellValue(b, sortKey), 'id-ID', { numeric: true }) * (sortDirection === 'asc' ? 1 : -1)
+          : (cellValue(a, sortKey) - cellValue(b, sortKey)) * (sortDirection === 'asc' ? 1 : -1));
+        filteredRows.forEach(row => row.parentElement.append(row));
+      }
       const pageTotal = Math.max(1, Math.ceil(filteredRows.length / pageSize));
       currentPage = Math.min(currentPage, pageTotal);
       const firstIndex = (currentPage - 1) * pageSize;
@@ -73,7 +128,10 @@ const searchForm = document.getElementById('search-form');
         row.hidden = index < firstIndex || index >= firstIndex + pageSize;
       });
       const sourceLabel = activePlatform ? ` dari ${activePlatform}` : '';
-      paginationSummary.textContent = `Menampilkan ${firstIndex + 1}–${Math.min(firstIndex + pageSize, filteredRows.length)} dari ${filteredRows.length} artikel${sourceLabel}`;
+      const shownStart = filteredRows.length ? firstIndex + 1 : 0;
+      paginationSummary.textContent = `Menampilkan ${shownStart}–${Math.min(firstIndex + pageSize, filteredRows.length)} dari ${filteredRows.length} artikel${sourceLabel}`;
+      tableStatus.textContent = `${filteredRows.length} dari ${resultRows.length} artikel ditemukan`;
+      noResults.hidden = filteredRows.length !== 0;
       paginationBar.hidden = filteredRows.length <= pageSize;
 
       const firstPage = Math.floor((currentPage - 1) / visiblePageCount) * visiblePageCount + 1;
@@ -92,6 +150,13 @@ const searchForm = document.getElementById('search-form');
           renderPage();
         });
       });
+      sortButtons.forEach(button => {
+        const isActive = button.dataset.sort === sortKey;
+        button.classList.toggle('is-sorted', isActive);
+        button.dataset.direction = isActive ? sortDirection : '';
+        button.setAttribute('aria-label', `${button.textContent.trim().replace('↕', '')}, ${isActive ? `diurutkan ${sortDirection === 'asc' ? 'menaik' : 'menurun'}` : 'urutkan'}`);
+      });
+      updateResetButton();
     };
 
     platformFilters.forEach(filter => {
@@ -105,6 +170,38 @@ const searchForm = document.getElementById('search-form');
         });
         renderPage();
       });
+    });
+    searchInput?.addEventListener('input', () => {
+      query = searchInput.value.trim().toLocaleLowerCase('id-ID');
+      currentPage = 1;
+      renderPage();
+    });
+    pageSizeSelect?.addEventListener('change', () => {
+      pageSize = Number(pageSizeSelect.value);
+      currentPage = 1;
+      renderPage();
+    });
+    sortButtons.forEach(button => button.addEventListener('click', () => {
+      const key = button.dataset.sort;
+      sortDirection = sortKey === key && sortDirection === 'asc' ? 'desc' : 'asc';
+      sortKey = key;
+      currentPage = 1;
+      renderPage();
+    }));
+    resetButton?.addEventListener('click', () => {
+      activePlatform = '';
+      query = '';
+      sortKey = '';
+      pageSize = 10;
+      currentPage = 1;
+      if (searchInput) searchInput.value = '';
+      if (pageSizeSelect) pageSizeSelect.value = '10';
+      platformFilters.forEach((item, index) => {
+        const active = index === 0;
+        item.classList.toggle('is-active', active);
+        item.setAttribute('aria-pressed', String(active));
+      });
+      renderPage();
     });
     renderPage();
   }

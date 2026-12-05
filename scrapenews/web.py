@@ -77,22 +77,26 @@ def _read_session(session_id):
     return result
 
 
-def _render_index(result=None):
+def _render_index(result=None, history_view=False):
     history = _history_entries()
     if result:
         return render_template("index.html", sites=SITES, selected=set(result["selected"]),
                                did_run=True, form=result["form"], results=result["results"],
                                per_platform=result["per_platform"], csv_name=result["csv_name"],
                                xlsx_name=result["xlsx_name"], session_id=result["session_id"],
-                               scraped_at=result["scraped_at"], history=history)
+                               scraped_at=result["scraped_at"], history=history,
+                               history_view=history_view)
     default_selected = {'detik', 'kompas', 'viva', 'antara'}
     return render_template("index.html", sites=SITES, selected=default_selected,
                            did_run=False, form={}, results=[], per_platform={},
-                           csv_name=None, xlsx_name=None, history=history)
+                           csv_name=None, xlsx_name=None, history=history, history_view=False)
 
 
 @app.route('/')
 def index():
+    if request.args.get('new') == '1':
+        session.pop('result_id', None)
+        return redirect(url_for('index'))
     return _render_index(_cached_result())
 
 
@@ -159,7 +163,7 @@ def scrape():
 
 @app.route('/history/<session_id>')
 def history_detail(session_id):
-    return _render_index(_read_session(session_id))
+    return _render_index(_read_session(session_id), history_view=True)
 
 
 @app.route('/download/<session_id>/<filename>')
