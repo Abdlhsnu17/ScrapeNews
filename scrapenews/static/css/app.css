@@ -74,3 +74,6 @@ button.stat { min-height:31px; padding:0 11px; border:1px solid transparent; bor
 
 /* Keep the final action compact; its status message replaces the label while searching. */
 #submit-button { min-height:46px; } #submit-button .button-label { text-align:center; }
+
+/* Keep section headings at the same visual level. */
+.history-heading h2 { font-size:16px; }
