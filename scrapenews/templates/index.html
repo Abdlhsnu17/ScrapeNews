@@ -9,32 +9,42 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
 </head>
 <body>
-<nav class="topbar"><div class="topbar-inner"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">RB</span><span>Ruang Berita</span></a><div class="nav-right"><span class="nav-label">MONITORING MEDIA INDONESIA</span><div class="clock-display"><strong id="current-time">--:-- WIB</strong><small id="current-date">Memuat tanggal…</small></div></div></div></nav>
+<nav class="topbar"><div class="topbar-inner"><a class="brand" href="/"><img src="{{ url_for('static', filename='images/ruang-berita-scraping-logo.png') }}" alt="Ruang Berita Scraping"></a><div class="nav-right"><span class="nav-label">MONITORING MEDIA INDONESIA</span><div class="clock-display"><strong id="current-time">--:-- WIB</strong><small id="current-date">Memuat tanggal…</small></div></div></div></nav>
 <main class="wrap">
   <section class="page-head"><div><div class="eyebrow">Pencarian berita</div><h1>Temukan liputan yang relevan</h1><p>Atur topik, periode, dan sumber untuk mengumpulkan artikel berita.</p></div><div class="head-meta">{{ sites|length }} sumber tersedia</div></section>
-  <div class="workspace-tabs" role="tablist" aria-label="Bagian aplikasi">
-    <button class="workspace-tab" id="tab-search" type="button" role="tab" aria-controls="panel-search" aria-selected="{{ 'false' if did_run else 'true' }}" tabindex="{{ '-1' if did_run else '0' }}">Pencarian</button>
-    {% if did_run %}<button class="workspace-tab" id="tab-results" type="button" role="tab" aria-controls="panel-results" aria-selected="true" tabindex="0">Hasil <span class="tab-count">{{ results|length }}</span></button>{% endif %}
-  </div>
-  <section class="workspace-panel" id="panel-search" role="tabpanel" aria-labelledby="tab-search" {{ 'hidden' if did_run else '' }}>
+  {% if did_run %}
+  <section class="workspace-panel results-panel" id="panel-results" aria-labelledby="results-title">
+    <a class="back-to-history" href="#search-history">← Kembali ke riwayat pencarian</a>
+    <section class="card results-card">
+      <div class="results-head"><div class="results-title"><span class="total">{{ results|length }}</span><div><h2 id="results-title">Hasil pencarian</h2><p>Artikel yang cocok untuk “{{ form.keyword }}” · {{ form.start_date }} — {{ form.end_date }} · Dicari {{ scraped_at }}</p></div></div>
+        {% if csv_name or xlsx_name %}<div class="downloads">{% if xlsx_name %}<a class="dl" href="{{ url_for('download', session_id=session_id, filename=xlsx_name) }}">↓ Excel</a>{% endif %}{% if csv_name %}<a class="dl" href="{{ url_for('download', session_id=session_id, filename=csv_name) }}">↓ CSV</a>{% endif %}</div>{% endif %}
+      </div>
+      {% if per_platform %}<div class="platform-stats" role="group" aria-label="Filter sumber berita"><button class="stat is-active" type="button" data-platform-filter="" aria-pressed="true">Semua <span>{{ results|length }}</span></button>{% for plat, n in per_platform.items() %}<button class="stat" type="button" data-platform-filter="{{ plat }}" aria-pressed="false">{{ plat }} <span>{{ n }}</span></button>{% endfor %}</div>{% endif %}
+      {% if results %}<div class="table-scroll"><table class="results-table"><caption class="sr-only">Artikel berita yang ditemukan berdasarkan kata kunci {{ form.keyword }}</caption><colgroup><col class="col-index"><col class="col-source"><col class="col-date"><col class="col-scraped"><col class="col-title"><col class="col-score"><col class="col-action"></colgroup><thead><tr><th scope="col">#</th><th scope="col">Sumber</th><th scope="col">Tanggal terbit</th><th scope="col">Waktu scraping</th><th scope="col">Judul artikel</th><th scope="col">Relevansi</th><th scope="col"><span class="sr-only">Tautan artikel</span></th></tr></thead><tbody>
+      {% for a in results %}<tr class="result-row"><td class="number">{{ '%02d' | format(loop.index) }}</td><td><span class="platform-tag" title="{{ a.platform }}">{{ a.platform }}</span></td><td class="date">{{ a.date }}</td><td class="date">{{ a.scraped_at or scraped_at }}</td><td class="title">{{ a.title }}</td><td class="score"><span class="score-value">{{ '%d%%' | format((a.relevance * 100) | round | int) if a.relevance is defined else '—' }}</span>{% if a.relevance is defined %}<span class="score-track"><span style="width: {{ (a.relevance * 100) | round | int }}%"></span></span>{% endif %}</td><td class="action"><a class="article-link" href="{{ a.url }}" target="_blank" rel="noopener">Buka <span aria-hidden="true">↗</span></a></td></tr>{% endfor %}
+      </tbody></table></div><div class="pagination-bar" id="results-pagination" hidden><span class="pagination-summary" id="pagination-summary" aria-live="polite"></span><nav class="pagination" aria-label="Halaman hasil pencarian" id="pagination-controls"></nav></div>{% else %}<div class="empty"><div class="empty-mark">⌕</div><strong>Belum ada artikel yang cocok</strong>Coba kata kunci lain atau rentang tanggal yang lebih luas.</div>{% endif %}
+    </section>
+  </section>
+  {% endif %}
+  <section class="workspace-panel" id="panel-search">
   <div class="layout">
     <form method="post" action="/scrape" class="card form-card" id="search-form">
-      <div class="section-heading"><div><h2>Parameter pencarian</h2><p>Tentukan topik, periode, dan jumlah artikel yang ingin dikumpulkan.</p></div></div>
-      <div class="grid">
-        <label class="field">Kata kunci<input type="text" name="keyword" value="{{ form.keyword or '' }}" placeholder="Contoh: ekonomi digital" maxlength="120" required></label>
-        <label class="field">Artikel per portal<input type="number" name="max_articles" value="{{ form.max_articles if form.max_articles is defined else 20 }}" min="1" max="200" required></label>
-        <label class="field">Tanggal mulai<input type="date" name="start_date" value="{{ form.start_date or '' }}" required></label>
-        <label class="field">Tanggal akhir<input type="date" name="end_date" value="{{ form.end_date or '' }}" required></label>
+      <div class="section-heading"><div><h2>Cari berita</h2><p>Atur topik, periode, dan jumlah hasil.</p></div></div>
+      <div class="search-fields">
+        <label class="field keyword-field"><span class="field-label">Topik</span><span class="field-help">Kata atau frasa pencarian</span><input type="text" name="keyword" value="{{ form.keyword or '' }}" placeholder="Contoh: ekonomi digital" maxlength="120" required></label>
+        <div class="field-group date-group"><div class="group-heading"><span>Periode publikasi</span><small>Pilih rentang tanggal artikel</small></div><div class="date-inputs"><label class="field"><span class="sr-only">Tanggal mulai</span><input type="date" name="start_date" value="{{ form.start_date or '' }}" aria-label="Tanggal mulai" required></label><span class="date-separator" aria-hidden="true">→</span><label class="field"><span class="sr-only">Tanggal akhir</span><input type="date" name="end_date" value="{{ form.end_date or '' }}" aria-label="Tanggal akhir" required></label></div></div>
+        <label class="field amount-field"><span class="field-label">Batas per portal</span><span class="field-help">Default: 5 artikel per sumber</span><input type="number" name="max_articles" value="{{ form.max_articles if form.max_articles is defined else 5 }}" min="1" max="200" required></label><button class="submit-search" type="submit" id="submit-button"><svg class="button-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="5.8"></circle><path d="m15.2 15.2 4 4"></path></svg><span class="button-label">Cari berita</span></button>
       </div>
+      <p class="form-status"><span aria-hidden="true">◷</span> Proses mengikuti sumber berita yang dipilih.</p>
       <div class="divider"></div>
-      <div class="site-heading"><strong>Pilih sumber berita</strong><span id="selected-count">{{ selected|length }} dari {{ sites|length }} dipilih</span></div>
+      <div class="source-section">
+      <div class="site-heading"><div><strong>Pilih sumber berita</strong><span id="selected-count">{{ selected|length }} dari {{ sites|length }} dipilih</span></div><button class="select-all" id="select-all-sources" type="button">Pilih semua</button></div>
       <div class="sites">
         {% for key, label, _m, tipe in sites %}
-        <label class="site-chip"><input type="checkbox" name="site" value="{{ key }}" {{ 'checked' if key in selected else '' }}><span class="site-name">{{ label }}</span><span class="badge {{ tipe }}">{{ 'CEPAT' if tipe=='statis' else ('AGREGATOR' if tipe=='aggregator' else ('AUTO' if tipe=='browser' else '')) }}</span></label>
+        <label class="site-chip site-{{ key }}"><input type="checkbox" name="site" value="{{ key }}" {{ 'checked' if key in selected else '' }}><span class="source-logo" aria-hidden="true">{% if key == 'google_news' %}<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="7.5"></circle><path d="M4.5 12h15M12 4.5c2.1 2.15 3.15 4.65 3.15 7.5S14.1 17.35 12 19.5C9.9 17.35 8.85 14.85 8.85 12S9.9 6.65 12 4.5Z"></path></svg>{% elif tipe == 'browser' %}<svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5" width="17" height="14" rx="3"></rect><path d="M3.5 9h17M7 7h.01M10 7h.01M12 13l3.5 2L12 17z"></path></svg>{% else %}<svg viewBox="0 0 24 24" fill="none"><path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 18V6A1.5 1.5 0 0 1 5 4.5Z"></path><path d="M7 8h6M7 11h10M7 14h4M16 8h1M16 14h1"></path></svg>{% endif %}</span><span class="site-name">{{ label }}</span><span class="badge {{ tipe }}">{{ 'CEPAT' if tipe=='statis' else ('AGREGATOR' if tipe=='aggregator' else ('AUTO' if tipe=='browser' else '')) }}</span></label>
         {% endfor %}
       </div>
-      <p class="hint">CNN Indonesia, Tempo, dan Liputan6 mencoba pencarian langsung, lalu memakai RSS Google News bila browser tidak tersedia atau hasilnya kosong.</p>
-      <div class="form-footer"><span class="secure-note"><span>◷</span> Proses berjalan sesuai sumber pilihan</span><button type="submit" id="submit-button"><span class="button-label">Mulai pencarian</span><span class="button-arrow" aria-hidden="true">→</span></button></div>
+      </div>
       <p class="search-progress" id="search-progress" role="status" aria-live="polite" hidden><span class="spinner" aria-hidden="true"></span><span>Mengumpulkan artikel dari portal yang dipilih. Proses dapat memerlukan waktu.</span></p>
     </form>
     <aside class="card side-card"><div class="side-kicker">Panduan singkat</div><h3>Mulai dengan fokus yang jelas.</h3><div class="side-list">
@@ -44,19 +54,17 @@
     </div><div class="side-rule"></div><div class="side-foot">Hasil dikumpulkan dari portal berita yang dipilih. Ketersediaan artikel bergantung pada akses dan struktur masing-masing situs.</div></aside>
   </div>
   </section>
-  {% if did_run %}
-  <section class="workspace-panel results-panel" id="panel-results" role="tabpanel" aria-labelledby="tab-results">
-    <section class="card results-card">
-      <div class="results-head"><div class="results-title"><span class="total">{{ results|length }}</span><div><h2>Hasil pencarian</h2><p>Artikel yang cocok untuk “{{ form.keyword }}” · {{ form.start_date }} — {{ form.end_date }}</p></div></div>
-        {% if csv_name or xlsx_name %}<div class="downloads">{% if xlsx_name %}<a class="dl" href="/download/{{ xlsx_name }}">↓ Excel</a>{% endif %}{% if csv_name %}<a class="dl" href="/download/{{ csv_name }}">↓ CSV</a>{% endif %}</div>{% endif %}
-      </div>
-      {% if per_platform %}<div class="platform-stats">{% for plat, n in per_platform.items() %}<span class="stat">{{ plat }} · {{ n }}</span>{% endfor %}</div>{% endif %}
-      {% if results %}<div class="table-scroll"><table class="results-table"><caption class="sr-only">Artikel berita yang ditemukan berdasarkan kata kunci {{ form.keyword }}</caption><colgroup><col class="col-index"><col class="col-source"><col class="col-date"><col class="col-title"><col class="col-score"><col class="col-action"></colgroup><thead><tr><th scope="col">#</th><th scope="col">Sumber</th><th scope="col">Tanggal</th><th scope="col">Judul artikel</th><th scope="col">Relevansi</th><th scope="col"><span class="sr-only">Tautan artikel</span></th></tr></thead><tbody>
-      {% for a in results %}<tr class="result-row"><td class="number">{{ '%02d' | format(loop.index) }}</td><td><span class="platform-tag" title="{{ a.platform }}">{{ a.platform }}</span></td><td class="date">{{ a.date }}</td><td class="title">{{ a.title }}</td><td class="score"><span class="score-value">{{ '%d%%' | format((a.relevance * 100) | round | int) if a.relevance is defined else '—' }}</span>{% if a.relevance is defined %}<span class="score-track"><span style="width: {{ (a.relevance * 100) | round | int }}%"></span></span>{% endif %}</td><td class="action"><a class="article-link" href="{{ a.url }}" target="_blank" rel="noopener">Buka <span aria-hidden="true">↗</span></a></td></tr>{% endfor %}
-      </tbody></table></div><div class="pagination-bar" id="results-pagination" hidden><span class="pagination-summary" id="pagination-summary" aria-live="polite"></span><nav class="pagination" aria-label="Halaman hasil pencarian" id="pagination-controls"></nav></div>{% else %}<div class="empty"><div class="empty-mark">⌕</div><strong>Belum ada artikel yang cocok</strong>Coba kata kunci lain atau rentang tanggal yang lebih luas.</div>{% endif %}
-    </section>
+  <section class="history-panel" id="search-history" aria-labelledby="history-title">
+    <div class="history-heading">
+      <div class="history-heading-copy"><div class="eyebrow">Arsip pencarian</div><h2 id="history-title">Riwayat pencarian</h2><p>Setiap sesi disimpan aman dalam folder terpisah.</p></div>
+      <span class="history-count"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16M7 4v7m5-7v7m5-7v7M5.5 7.5v12h13v-12"></path></svg>{{ history|length }} sesi</span>
+    </div>
+    {% if history %}<div class="history-list">{% for item in history %}<a class="history-item {{ 'is-current' if did_run and item.session_id == session_id else '' }}" href="{{ url_for('history_detail', session_id=item.session_id) }}" aria-label="Buka hasil pencarian {{ item.form.keyword }}">
+      <span class="history-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="5.4"></circle><path d="m15 15 4.2 4.2"></path></svg></span>
+      <span class="history-content"><strong>{{ item.form.keyword }}</strong><span class="history-meta"><span>{{ item.results|length }} artikel</span><span>{{ item.scraped_at }}</span></span><small><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5v3M17 3.5v3M4.5 9h15M5.5 5.5h13a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1Z"></path></svg>{{ item.form.start_date }} — {{ item.form.end_date }}</small></span>
+      <span class="history-arrow" aria-hidden="true">→</span>
+    </a>{% endfor %}</div>{% else %}<p class="history-empty">Belum ada pencarian tersimpan.</p>{% endif %}
   </section>
-  {% endif %}
   <footer><span>RUANG BERITA · MEDIA INTELLIGENCE</span><span>Untuk riset informasi publik</span></footer>
 </main>
 <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>

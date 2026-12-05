@@ -5,30 +5,21 @@ const searchForm = document.getElementById('search-form');
   const searchProgress = document.getElementById('search-progress');
   const updateSelectedCount = () => { selectedCount.textContent = `${sourceChecks.filter(item => item.checked).length} dari ${sourceChecks.length} dipilih`; };
   sourceChecks.forEach(item => item.addEventListener('change', updateSelectedCount));
-
-  const workspaceTabs = [...document.querySelectorAll('[role="tab"]')];
-  const activateTab = tab => {
-    workspaceTabs.forEach(item => {
-      const active = item === tab;
-      item.setAttribute('aria-selected', String(active));
-      item.tabIndex = active ? 0 : -1;
-      document.getElementById(item.getAttribute('aria-controls')).hidden = !active;
+  const selectAllSources = document.getElementById('select-all-sources');
+  if (selectAllSources) {
+    const updateSelectAllLabel = () => {
+      const allSelected = sourceChecks.every(item => item.checked);
+      selectAllSources.textContent = allSelected ? 'Kosongkan pilihan' : 'Pilih semua';
+    };
+    selectAllSources.addEventListener('click', () => {
+      const shouldSelect = !sourceChecks.every(item => item.checked);
+      sourceChecks.forEach(item => { item.checked = shouldSelect; });
+      updateSelectedCount();
+      updateSelectAllLabel();
     });
-  };
-  workspaceTabs.forEach((tab, index) => {
-    tab.addEventListener('click', () => activateTab(tab));
-    tab.addEventListener('keydown', event => {
-      let nextIndex = index;
-      if (event.key === 'ArrowRight') nextIndex = (index + 1) % workspaceTabs.length;
-      else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + workspaceTabs.length) % workspaceTabs.length;
-      else if (event.key === 'Home') nextIndex = 0;
-      else if (event.key === 'End') nextIndex = workspaceTabs.length - 1;
-      else return;
-      event.preventDefault();
-      workspaceTabs[nextIndex].focus();
-      activateTab(workspaceTabs[nextIndex]);
-    });
-  });
+    sourceChecks.forEach(item => item.addEventListener('change', updateSelectAllLabel));
+    updateSelectAllLabel();
+  }
 
   searchForm.addEventListener('submit', event => {
     if (!sourceChecks.some(item => item.checked)) {
@@ -63,18 +54,27 @@ const searchForm = document.getElementById('search-form');
   const paginationBar = document.getElementById('results-pagination');
   const paginationSummary = document.getElementById('pagination-summary');
   const paginationControls = document.getElementById('pagination-controls');
+  const platformFilters = [...document.querySelectorAll('[data-platform-filter]')];
   const pageSize = 10;
   const visiblePageCount = 4;
-  if (paginationBar && resultRows.length > pageSize) {
-    const pageTotal = Math.ceil(resultRows.length / pageSize);
+  if (paginationBar && resultRows.length) {
     let currentPage = 1;
+    let activePlatform = '';
 
     const renderPage = () => {
+      const filteredRows = activePlatform
+        ? resultRows.filter(row => row.querySelector('.platform-tag')?.textContent.trim() === activePlatform)
+        : resultRows;
+      const pageTotal = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+      currentPage = Math.min(currentPage, pageTotal);
       const firstIndex = (currentPage - 1) * pageSize;
-      resultRows.forEach((row, index) => {
+      resultRows.forEach(row => { row.hidden = true; });
+      filteredRows.forEach((row, index) => {
         row.hidden = index < firstIndex || index >= firstIndex + pageSize;
       });
-      paginationSummary.textContent = `Menampilkan ${firstIndex + 1}–${Math.min(firstIndex + pageSize, resultRows.length)} dari ${resultRows.length} artikel`;
+      const sourceLabel = activePlatform ? ` dari ${activePlatform}` : '';
+      paginationSummary.textContent = `Menampilkan ${firstIndex + 1}–${Math.min(firstIndex + pageSize, filteredRows.length)} dari ${filteredRows.length} artikel${sourceLabel}`;
+      paginationBar.hidden = filteredRows.length <= pageSize;
 
       const firstPage = Math.floor((currentPage - 1) / visiblePageCount) * visiblePageCount + 1;
       const lastPage = Math.min(firstPage + visiblePageCount - 1, pageTotal);
@@ -94,6 +94,17 @@ const searchForm = document.getElementById('search-form');
       });
     };
 
-    paginationBar.hidden = false;
+    platformFilters.forEach(filter => {
+      filter.addEventListener('click', () => {
+        activePlatform = filter.dataset.platformFilter;
+        currentPage = 1;
+        platformFilters.forEach(item => {
+          const active = item === filter;
+          item.classList.toggle('is-active', active);
+          item.setAttribute('aria-pressed', String(active));
+        });
+        renderPage();
+      });
+    });
     renderPage();
   }

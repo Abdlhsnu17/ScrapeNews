@@ -2,18 +2,24 @@
 Web UI untuk Scraper Berita Online Indonesia.
 Jalankan:  python app.py   lalu buka http://127.0.0.1:5050
 """
-from flask import Flask, request, render_template, send_from_directory, abort, redirect, url_for
+from flask import Flask, request, render_template, send_from_directory, abort, redirect, url_for, session
 from datetime import datetime
 import os
 import re
-import glob
+import json
+import secrets
+import time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from .scraper import OnlineMediaScraper
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_DIR = PROJECT_ROOT / "scraped_media_data"
 app = Flask(__name__)
+app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
+RESULT_CACHE = {}
+RESULT_CACHE_TTL = 60 * 60 * 24
 
 # Definisi situs: key -> (label, nama_method, tipe)
 SITES = [
@@ -28,12 +34,66 @@ SITES = [
 ]
 
 
-@app.route('/')
-def index():
+def _cached_result():
+    """Return this browser's latest result, discarding expired server-side data."""
+    now = time.time()
+    for key, value in list(RESULT_CACHE.items()):
+        if now - value["created_at"] > RESULT_CACHE_TTL:
+            RESULT_CACHE.pop(key, None)
+    result_id = session.get("result_id")
+    return RESULT_CACHE.get(result_id)
+
+
+def _history_entries():
+    """Daftar sesi tersimpan, terbaru terlebih dahulu. Folder/file lama diabaikan."""
+    entries = []
+    if not OUTPUT_DIR.is_dir():
+        return entries
+    for folder in OUTPUT_DIR.iterdir():
+        metadata_path = folder / "metadata.json"
+        if not folder.is_dir() or not metadata_path.is_file():
+            continue
+        try:
+            with metadata_path.open(encoding="utf-8") as handle:
+                item = json.load(handle)
+            if item.get("session_id") == folder.name:
+                entries.append(item)
+        except (OSError, json.JSONDecodeError):
+            continue
+    return sorted(entries, key=lambda item: item.get("scraped_at", ""), reverse=True)
+
+
+def _read_session(session_id):
+    if not re.fullmatch(r"[\w-]+", session_id):
+        abort(404)
+    metadata_path = OUTPUT_DIR / session_id / "metadata.json"
+    try:
+        with metadata_path.open(encoding="utf-8") as handle:
+            result = json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        abort(404)
+    if result.get("session_id") != session_id:
+        abort(404)
+    return result
+
+
+def _render_index(result=None):
+    history = _history_entries()
+    if result:
+        return render_template("index.html", sites=SITES, selected=set(result["selected"]),
+                               did_run=True, form=result["form"], results=result["results"],
+                               per_platform=result["per_platform"], csv_name=result["csv_name"],
+                               xlsx_name=result["xlsx_name"], session_id=result["session_id"],
+                               scraped_at=result["scraped_at"], history=history)
     default_selected = {'detik', 'kompas', 'viva', 'antara'}
     return render_template("index.html", sites=SITES, selected=default_selected,
-                                  did_run=False, form={}, results=[], per_platform={},
-                                  csv_name=None, xlsx_name=None)
+                           did_run=False, form={}, results=[], per_platform={},
+                           csv_name=None, xlsx_name=None, history=history)
+
+
+@app.route('/')
+def index():
+    return _render_index(_cached_result())
 
 
 @app.route('/scrape', methods=['GET', 'POST'])
@@ -55,9 +115,9 @@ def scrape():
     if start_date > end_date:
         abort(400, "Tanggal mulai tidak boleh melewati tanggal akhir.")
     try:
-        max_articles = max(1, min(200, int(request.form.get('max_articles', 20))))
+        max_articles = max(1, min(200, int(request.form.get('max_articles', 5))))
     except ValueError:
-        max_articles = 20
+        max_articles = 5
 
     scraper = OnlineMediaScraper()
     try:
@@ -67,18 +127,15 @@ def scrape():
     finally:
         scraper.close()
 
-    csv_name = None
-    xlsx_name = None
     safe_prefix = re.sub(r'[^\w-]+', '_', keyword, flags=re.UNICODE).strip('_')[:60] or 'hasil'
-    files_before = set(glob.glob(os.path.join(scraper.output_dir, f"{safe_prefix}_*")))
-    scraper.save_to_csv(safe_prefix)
-    created_files = set(glob.glob(os.path.join(scraper.output_dir, f"{safe_prefix}_*"))) - files_before
-    csv_files = sorted(path for path in created_files if path.endswith('.csv'))
-    xlsx_files = sorted(path for path in created_files if path.endswith('.xlsx'))
-    if csv_files:
-        csv_name = os.path.basename(csv_files[0])
-    if xlsx_files:
-        xlsx_name = os.path.basename(xlsx_files[0])
+    now = datetime.now(ZoneInfo("Asia/Jakarta"))
+    scraped_at = now.strftime('%Y-%m-%d %H:%M:%S WIB')
+    session_id = f"{safe_prefix}_{now.strftime('%Y%m%d_%H%M%S_%f')}"
+    session_dir = OUTPUT_DIR / session_id
+    session_dir.mkdir(parents=True, exist_ok=False)
+    for article in scraper.data:
+        article['scraped_at'] = scraped_at
+    exported_files = scraper.save_to_csv("hasil", output_dir=str(session_dir))
 
     per_platform = {}
     for a in scraper.data:
@@ -86,17 +143,30 @@ def scrape():
 
     form = {'keyword': keyword, 'start_date': str(start_date),
             'end_date': str(end_date), 'max_articles': max_articles}
-    return render_template("index.html", sites=SITES, selected=selected, did_run=True,
-                                  form=form, results=scraper.data, per_platform=per_platform,
-                                  csv_name=csv_name, xlsx_name=xlsx_name)
+    result_id = secrets.token_urlsafe(24)
+    RESULT_CACHE[result_id] = {
+        "created_at": time.time(), "selected": list(selected), "form": form,
+        "results": scraper.data, "per_platform": per_platform,
+        "csv_name": "hasil.csv" if exported_files["csv"] else None,
+        "xlsx_name": "hasil.xlsx" if exported_files["xlsx"] else None,
+        "session_id": session_id, "scraped_at": scraped_at,
+    }
+    with (session_dir / "metadata.json").open("w", encoding="utf-8") as handle:
+        json.dump(RESULT_CACHE[result_id], handle, ensure_ascii=False, indent=2)
+    session["result_id"] = result_id
+    return redirect(url_for("index"))
 
 
-@app.route('/download/<path:filename>')
-def download(filename):
-    output_dir = str(OUTPUT_DIR)
-    allowed = {name for name in os.listdir(output_dir) if name.endswith(('.csv', '.xlsx'))} if os.path.isdir(output_dir) else set()
-    if filename not in allowed:
+@app.route('/history/<session_id>')
+def history_detail(session_id):
+    return _render_index(_read_session(session_id))
+
+
+@app.route('/download/<session_id>/<filename>')
+def download(session_id, filename):
+    _read_session(session_id)
+    if filename not in {'hasil.csv', 'hasil.xlsx'}:
         abort(404)
-    return send_from_directory(output_dir, filename, as_attachment=True)
+    return send_from_directory(OUTPUT_DIR / session_id, filename, as_attachment=True)
 
 
