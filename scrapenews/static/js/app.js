@@ -3,7 +3,6 @@ if (searchForm) {
   const sourceChecks = [...searchForm.querySelectorAll('input[name="site"]')];
   const selectedCount = document.getElementById('selected-count');
   const submitButton = document.getElementById('submit-button');
-  const searchProgress = document.getElementById('search-progress');
   const updateSelectedCount = () => { selectedCount.textContent = `${sourceChecks.filter(item => item.checked).length} dari ${sourceChecks.length} dipilih`; };
   sourceChecks.forEach(item => item.addEventListener('change', updateSelectedCount));
   const selectAllSources = document.getElementById('select-all-sources');
@@ -52,8 +51,7 @@ if (searchForm) {
     }
     submitButton.disabled = true;
     submitButton.setAttribute('aria-label', 'Pencarian sedang berjalan');
-    submitButton.innerHTML = '<span class="spinner spinner-button" aria-hidden="true"></span><span class="button-label">Sedang mencari</span>';
-    searchProgress.hidden = false;
+    submitButton.innerHTML = '<span class="spinner spinner-button" aria-hidden="true"></span><span class="button-label">Mengumpulkan artikel dari portal yang dipilih. Proses dapat memerlukan waktu.</span>';
     searchForm.setAttribute('aria-busy', 'true');
   });
 }

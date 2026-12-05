@@ -15,10 +15,6 @@
   {% if did_run %}
   <section class="workspace-panel results-panel" id="panel-results" aria-labelledby="results-title">
     <div class="result-actions">
-      <a class="back-to-history" href="#search-history" data-open-history>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"></path></svg>
-        <span>Lihat riwayat pencarian</span>
-      </a>
       <a class="new-search" href="{{ url_for('index', new=1) }}">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
         <span>Cari berita baru</span>
@@ -35,7 +31,7 @@
     </section>
   </section>
   {% endif %}
-  {% if not history_view %}<section class="workspace-panel" id="panel-search">
+  {% if not did_run %}<section class="workspace-panel" id="panel-search">
   <div class="layout">
     <form method="post" action="/scrape" class="card form-card" id="search-form">
       <ol class="search-steps" aria-label="Tahapan pencarian">
@@ -62,9 +58,7 @@
       </div>
       </div>
       <div class="step-actions"><button class="back-step" type="button" data-previous-step><span aria-hidden="true">←</span> Ubah detail</button><button class="submit-search" type="submit" id="submit-button"><svg class="button-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="5.8"></circle><path d="m15.2 15.2 4 4"></path></svg><span class="button-label">Cari berita</span></button></div>
-      <p class="form-status"><span aria-hidden="true">◷</span> Proses mengikuti sumber berita yang dipilih.</p>
       </section>
-      <p class="search-progress" id="search-progress" role="status" aria-live="polite" hidden><span class="spinner" aria-hidden="true"></span><span>Mengumpulkan artikel dari portal yang dipilih. Proses dapat memerlukan waktu.</span></p>
     </form>
     <aside class="card side-card"><div class="side-kicker">Panduan singkat</div><h3>Mulai dengan fokus yang jelas.</h3><div class="side-list">
       <div class="side-item"><span class="side-icon">⌕</span><div><strong>Tentukan topik</strong><small>Gunakan kata atau frasa yang spesifik.</small></div></div>
@@ -73,7 +67,8 @@
     </div><div class="side-rule"></div><div class="side-foot">Hasil dikumpulkan dari portal berita yang dipilih. Ketersediaan artikel bergantung pada akses dan struktur masing-masing situs.</div></aside>
   </div>
   </section>{% endif %}
-  <details class="history-panel" id="search-history" {{ 'open' if not history_view else '' }}>
+  {% if not did_run %}
+  <details class="history-panel" id="search-history" open>
     <summary class="history-heading">
       <div class="history-heading-copy"><div class="eyebrow">Arsip pencarian</div><h2 id="history-title">Riwayat pencarian</h2><p>Setiap sesi disimpan aman dalam folder terpisah.</p></div>
       <span class="history-count"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16M7 4v7m5-7v7m5-7v7M5.5 7.5v12h13v-12"></path></svg>{{ history|length }} sesi</span>
@@ -84,7 +79,8 @@
       <span class="history-arrow" aria-hidden="true">→</span>
     </a>{% endfor %}</div>{% else %}<p class="history-empty">Belum ada pencarian tersimpan.</p>{% endif %}
   </details>
-  <footer><span>RUANG BERITA · MEDIA INTELLIGENCE</span><span>Untuk riset informasi publik</span></footer>
+  {% endif %}
+  <footer><span>© 2026 Ruang Berita · Media Intelligence</span><span>Pemantauan berita untuk riset dan analisis informasi publik</span></footer>
 </main>
 <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
 </body>
