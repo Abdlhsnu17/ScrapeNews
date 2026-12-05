@@ -4,10 +4,12 @@ Jalankan:  python app.py   lalu buka http://127.0.0.1:5050
 """
 from flask import Flask, request, render_template, send_from_directory, abort, redirect, url_for, session
 from datetime import datetime
+import hmac
 import os
 import re
 import json
 import secrets
+import shutil
 import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -42,6 +44,17 @@ def _cached_result():
             RESULT_CACHE.pop(key, None)
     result_id = session.get("result_id")
     return RESULT_CACHE.get(result_id)
+
+
+def _csrf_token():
+    """Create a per-browser token for state-changing history actions."""
+    return session.setdefault("csrf_token", secrets.token_urlsafe(32))
+
+
+def _require_csrf():
+    token = request.form.get("csrf_token", "")
+    if not hmac.compare_digest(token, session.get("csrf_token", "")):
+        abort(400, "Permintaan tidak valid. Muat ulang halaman lalu coba lagi.")
 
 
 def _history_entries():
@@ -79,17 +92,21 @@ def _read_session(session_id):
 
 def _render_index(result=None, history_view=False):
     history = _history_entries()
+    csrf_token = _csrf_token()
     if result:
         return render_template("index.html", sites=SITES, selected=set(result["selected"]),
                                did_run=True, form=result["form"], results=result["results"],
                                per_platform=result["per_platform"], csv_name=result["csv_name"],
                                xlsx_name=result["xlsx_name"], session_id=result["session_id"],
                                scraped_at=result["scraped_at"], history=history,
-                               history_view=history_view)
+                               history_view=history_view, csrf_token=csrf_token)
+    draft = session.pop("search_draft", None) or {}
     default_selected = {'detik', 'kompas', 'viva', 'antara'}
-    return render_template("index.html", sites=SITES, selected=default_selected,
-                           did_run=False, form={}, results=[], per_platform={},
-                           csv_name=None, xlsx_name=None, history=history, history_view=False)
+    selected = set(draft.pop("selected", default_selected))
+    return render_template("index.html", sites=SITES, selected=selected,
+                           did_run=False, form=draft, results=[], per_platform={},
+                           csv_name=None, xlsx_name=None, history=history, history_view=False,
+                           csrf_token=csrf_token)
 
 
 @app.route('/')
@@ -164,6 +181,30 @@ def scrape():
 @app.route('/history/<session_id>')
 def history_detail(session_id):
     return _render_index(_read_session(session_id), history_view=True)
+
+
+@app.post('/history/<session_id>/rerun')
+def rerun_history(session_id):
+    """Prefill a new search from an archived session without changing the archive."""
+    _require_csrf()
+    result = _read_session(session_id)
+    session["search_draft"] = {**result["form"], "selected": result["selected"]}
+    session.pop('result_id', None)
+    return redirect(url_for('index'))
+
+
+@app.post('/history/<session_id>/delete')
+def delete_history(session_id):
+    """Remove one complete archived session, including its exported files."""
+    _require_csrf()
+    _read_session(session_id)  # validates the identifier and confirms it exists
+    shutil.rmtree(OUTPUT_DIR / session_id)
+    for result_id, result in list(RESULT_CACHE.items()):
+        if result.get("session_id") == session_id:
+            RESULT_CACHE.pop(result_id, None)
+    if _cached_result() is None:
+        session.pop('result_id', None)
+    return redirect(url_for('index'))
 
 
 @app.route('/download/<session_id>/<filename>')
