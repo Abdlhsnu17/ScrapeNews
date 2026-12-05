@@ -60,11 +60,6 @@
       <div class="step-actions"><button class="back-step" type="button" data-previous-step><span aria-hidden="true">←</span> Ubah detail</button><button class="submit-search" type="submit" id="submit-button"><svg class="button-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="5.8"></circle><path d="m15.2 15.2 4 4"></path></svg><span class="button-label">Cari berita</span></button></div>
       </section>
     </form>
-    <aside class="card side-card"><div class="side-kicker">Panduan singkat</div><h3>Mulai dengan fokus yang jelas.</h3><div class="side-list">
-      <div class="side-item"><span class="side-icon">⌕</span><div><strong>Tentukan topik</strong><small>Gunakan kata atau frasa yang spesifik.</small></div></div>
-      <div class="side-item"><span class="side-icon">▦</span><div><strong>Pilih periode</strong><small>Atur tanggal untuk mempersempit hasil.</small></div></div>
-      <div class="side-item"><span class="side-icon">↗</span><div><strong>Ekspor temuan</strong><small>Unduh hasil sebagai file CSV atau Excel.</small></div></div>
-    </div><div class="side-rule"></div><div class="side-foot">Hasil dikumpulkan dari portal berita yang dipilih. Ketersediaan artikel bergantung pada akses dan struktur masing-masing situs.</div></aside>
   </div>
   </section>{% endif %}
   {% if not did_run %}
@@ -80,6 +75,15 @@
     </a><div class="history-actions"><form method="post" action="{{ url_for('rerun_history', session_id=item.session_id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="history-action history-rerun" type="submit">Jalankan ulang</button></form><form method="post" action="{{ url_for('delete_history', session_id=item.session_id) }}" onsubmit="return confirm('Hapus riwayat ini beserta file CSV dan Excel-nya?')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="history-action history-delete" type="submit">Hapus</button></form></div></div>{% endfor %}</div>{% else %}<p class="history-empty">Belum ada pencarian tersimpan.</p>{% endif %}
   </details>
   {% endif %}
+  {% if not did_run %}<section class="workspace-panel" id="panel-guide">
+    <div class="layout">
+      <aside class="card side-card"><div class="side-kicker">Panduan singkat</div><h3>Mulai dengan fokus yang jelas.</h3><div class="side-list">
+        <div class="side-item"><span class="side-icon">⌕</span><div><strong>Tentukan topik</strong><small>Gunakan kata atau frasa yang spesifik.</small></div></div>
+        <div class="side-item"><span class="side-icon">▦</span><div><strong>Pilih periode</strong><small>Atur tanggal untuk mempersempit hasil.</small></div></div>
+        <div class="side-item"><span class="side-icon">↗</span><div><strong>Ekspor temuan</strong><small>Unduh hasil sebagai file CSV atau Excel.</small></div></div>
+      </div><div class="side-rule"></div><div class="side-foot">Hasil dikumpulkan dari portal berita yang dipilih. Ketersediaan artikel bergantung pada akses dan struktur masing-masing situs.</div></aside>
+    </div>
+  </section>{% endif %}
   <footer><span>© 2026 Ruang Berita · Media Intelligence</span><span>Pemantauan berita untuk riset dan analisis informasi publik</span></footer>
 </main>
 <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
