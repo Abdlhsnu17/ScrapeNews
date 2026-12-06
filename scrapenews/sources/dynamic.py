@@ -56,7 +56,7 @@ class DynamicSourceMixin:
             return 0
         pattern, found = re.compile(href_regex), 0
         for page in range(1, pages + 1):
-            if found >= max_articles:
+            if found >= max_articles or self._should_stop():
                 break
             try:
                 driver.get(url_template.format(kw=urllib.parse.quote(keyword), page=page))
@@ -70,7 +70,7 @@ class DynamicSourceMixin:
                 pass
             page_new = 0
             for anchor in driver.find_elements(By.CSS_SELECTOR, 'a[href]'):
-                if found >= max_articles:
+                if found >= max_articles or self._should_stop():
                     break
                 href, text = anchor.get_attribute('href') or '', (anchor.text or '').strip()
                 if not pattern.search(href) or not text:
@@ -102,7 +102,7 @@ class DynamicSourceMixin:
 
     def _scrape_js_or_google(self, platform, template, pattern, domain, keyword, start_date, end_date, max_articles):
         found = self._scrape_js_site(platform, template, keyword, start_date, end_date, max_articles, pattern)
-        if not found:
+        if not found and not self._should_stop():
             self.scrape_google_news(keyword, start_date, end_date, max_articles, site_domain=domain,
                                     retrieved_via='google_news_fallback')
 
@@ -134,7 +134,7 @@ class DynamicSourceMixin:
             return
         found = 0
         for item in root.findall('./channel/item'):
-            if found >= max_articles:
+            if found >= max_articles or self._should_stop():
                 break
             published = item.findtext('pubDate')
             try:

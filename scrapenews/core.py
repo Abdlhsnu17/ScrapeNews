@@ -16,6 +16,14 @@ class ArticleCollectionMixin:
         if key:
             self.source_errors[key] = str(error)
 
+    def _should_stop(self):
+        """Allow the web worker to stop politely between network/page operations."""
+        callback = getattr(self, 'should_stop', None)
+        try:
+            return bool(callback and callback())
+        except Exception:
+            return False
+
     @staticmethod
     def _tokenize(text):
         return [token for token in re.findall(r'\w+', text.lower()) if len(token) > 1]
@@ -92,6 +100,9 @@ class ArticleCollectionMixin:
                      retrieved_via='portal'):
         title = self._clean_title(title)
         if len(title) < 5 or not url:
+            return False
+        parsed_url = urlsplit(url)
+        if parsed_url.scheme.lower() not in {'http', 'https'} or not parsed_url.netloc:
             return False
         score = self.relevance(title, keyword)
         if score is None or (getattr(self, 'require_known_dates', False) and article_date is None):

@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 
 BULAN_ID = {
@@ -25,7 +26,15 @@ def parse_tanggal_id(date_str):
             'hari': timedelta(days=count), 'minggu': timedelta(weeks=count),
             'bulan': timedelta(days=30 * count),
         }
-        return datetime.now() - offsets[relative.group(2)]
+        return datetime.now(ZoneInfo('Asia/Jakarta')).replace(tzinfo=None) - offsets[relative.group(2)]
+
+    try:
+        parsed_iso = datetime.fromisoformat(text.replace('Z', '+00:00'))
+        if parsed_iso.tzinfo:
+            return parsed_iso.astimezone(ZoneInfo('Asia/Jakarta')).replace(tzinfo=None)
+        return parsed_iso
+    except ValueError:
+        pass
 
     match = re.search(r'(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})(?:[,\s]+(\d{1,2})[:.](\d{2}))?', text)
     if match:

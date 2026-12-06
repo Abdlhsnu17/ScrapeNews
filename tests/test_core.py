@@ -4,16 +4,20 @@ from tempfile import TemporaryDirectory
 import unittest
 import json
 import time
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pandas as pd
 
 from scrapenews.scraper import OnlineMediaScraper
+from scrapenews.dates import parse_tanggal_id
 from scrapenews.web import _source_health, _result_metrics
 import scrapenews.web as web
 
 
 class ArticleCollectionTests(unittest.TestCase):
+    def test_iso_timestamp_is_normalized_to_wib(self):
+        self.assertEqual(parse_tanggal_id('2026-01-01T18:30:00Z'), datetime(2026, 1, 2, 1, 30))
+
     def test_known_date_filter_excludes_undated_article(self):
         scraper = OnlineMediaScraper()
         scraper.require_known_dates = True
@@ -49,6 +53,17 @@ class ArticleCollectionTests(unittest.TestCase):
                 exported = json.load(handle)
         self.assertEqual(exported[0]['retrieved_via'], 'portal')
 
+    def test_exports_escape_spreadsheet_formula_and_sanitize_filename(self):
+        scraper = OnlineMediaScraper()
+        scraper.data = [{'platform': 'Contoh', 'date': '2026-01-03', 'title': '=HYPERLINK("bad")',
+                         'url': 'https://example.test/a', 'keyword': 'artikel', 'relevance': 1.0,
+                         'retrieved_via': 'portal', 'scraped_at': '2026-01-03 10:00:00 WIB'}]
+        with TemporaryDirectory() as directory:
+            paths = scraper.save_to_csv('../hasil', output_dir=directory)
+            exported = pd.read_csv(paths['csv'])
+            self.assertEqual(Path(paths['csv']).parent, Path(directory))
+        self.assertEqual(exported.iloc[0]['title'], "'=HYPERLINK(\"bad\")")
+
     def test_source_health_counts_success_failure_and_fallback(self):
         health = _source_health([{
             'sources': {
@@ -81,6 +96,68 @@ class ArticleCollectionTests(unittest.TestCase):
         self.assertFalse(scraper._add_article('Contoh', 'Teknologi nasional tumbuh',
                                                'https://example.test/news?id=9&fbclid=tracking', 'teknologi',
                                                datetime(2026, 1, 4), period_start, period_end))
+
+    def test_non_http_url_is_rejected_before_it_reaches_the_ui(self):
+        scraper = OnlineMediaScraper()
+        self.assertFalse(scraper._add_article('Contoh', 'Teknologi nasional tumbuh',
+                                              'javascript:alert(1)', 'teknologi', datetime(2026, 1, 4),
+                                              date(2026, 1, 1), date(2026, 1, 31)))
+
+    def test_static_scraper_stops_at_configured_page_limit(self):
+        scraper = OnlineMediaScraper()
+        def response_for(article_number):
+            response = Mock()
+            response.raise_for_status.return_value = None
+            response.text = (f'<article><h3 class="media__title">Teknologi nasional {article_number}</h3>'
+                             f'<a href="https://example.test/article-{article_number}"></a></article>')
+            return response
+        with patch.object(scraper, 'MAX_SEARCH_PAGES', 2), \
+             patch('scrapenews.sources.static.requests.get', side_effect=[response_for(1), response_for(2)]) as get, \
+             patch('scrapenews.sources.static.time.sleep'):
+            scraper.scrape_detik('teknologi', date(2026, 1, 1), date(2026, 1, 31), max_articles=3)
+        # It has fewer results than requested, but cannot request page 3.
+        self.assertEqual(get.call_count, 2)
+
+    def test_history_and_download_require_the_owner_browser(self):
+        with TemporaryDirectory() as directory:
+            previous_output = web.OUTPUT_DIR
+            web.OUTPUT_DIR = Path(directory)
+            session_id = 'private-session'
+            web._write_metadata(session_id, {
+                'session_id': session_id, 'owner_id': 'owner-a', 'status': 'completed',
+                'created_at': time.time(), 'scraped_at': '2026-01-03 10:00:00 WIB',
+                'form': {'keyword': 'rahasia', 'start_date': '2026-01-01', 'end_date': '2026-01-03'},
+                'selected': [], 'results': [], 'per_platform': {}, 'sources': {},
+                'csv_name': None, 'xlsx_name': None, 'json_name': 'hasil.json',
+            })
+            (Path(directory) / session_id / 'hasil.json').write_text('[]', encoding='utf-8')
+            try:
+                owner = web.app.test_client()
+                with owner.session_transaction() as browser_session:
+                    browser_session['owner_id'] = 'owner-a'
+                self.assertEqual(owner.get(f'/history/{session_id}').status_code, 200)
+
+                stranger = web.app.test_client()
+                with stranger.session_transaction() as browser_session:
+                    browser_session['owner_id'] = 'owner-b'
+                self.assertEqual(stranger.get(f'/history/{session_id}').status_code, 404)
+                self.assertEqual(stranger.get(f'/download/{session_id}/hasil.json').status_code, 404)
+            finally:
+                web.OUTPUT_DIR = previous_output
+
+    def test_scrape_rejects_missing_or_empty_csrf_token(self):
+        response = web.app.test_client().post('/scrape', data={
+            'keyword': 'teknologi', 'start_date': '2026-01-01', 'end_date': '2026-01-02',
+            'site': 'detik', 'csrf_token': '',
+        })
+        self.assertEqual(response.status_code, 400)
+
+    def test_sensitive_pages_have_browser_security_headers(self):
+        response = web.app.test_client().get('/')
+        self.assertIn("default-src 'self'", response.headers['Content-Security-Policy'])
+        self.assertEqual(response.headers['X-Content-Type-Options'], 'nosniff')
+        self.assertEqual(response.headers['X-Frame-Options'], 'DENY')
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
 
     def test_cancelled_job_keeps_partial_export(self):
         scraper = OnlineMediaScraper()

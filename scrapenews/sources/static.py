@@ -13,10 +13,12 @@ from ..dates import parse_tanggal_id
 
 
 class StaticSourceMixin:
+    MAX_SEARCH_PAGES = 20
+
     def scrape_detik(self, keyword, start_date, end_date, max_articles=50):
         print(f"Scraping Detik.com untuk keyword: {keyword}")
         found, page = 0, 1
-        while found < max_articles:
+        while found < max_articles and page <= self.MAX_SEARCH_PAGES and not self._should_stop():
             url = f"https://www.detik.com/search/searchall?query={urllib.parse.quote(keyword)}&page={page}&result_type=relevansi"
             try:
                 response = requests.get(url, headers=self.headers, timeout=10)
@@ -28,7 +30,10 @@ class StaticSourceMixin:
                 break
             if not articles:
                 break
+            page_new = 0
             for article in articles:
+                if self._should_stop():
+                    break
                 title_tag = article.find('h3', class_='media__title') or article.find('h3', class_='dtr-ttl')
                 date_tag = article.find('span', class_='media__date') or article.find('div', class_='media__date')
                 link_tag = article.find('a', href=True)
@@ -39,8 +44,11 @@ class StaticSourceMixin:
                 if self._add_article('Detik.com', title_tag.get_text(strip=True), link_tag['href'], keyword,
                                      parse_tanggal_id(date_text), start_date, end_date):
                     found += 1
+                    page_new += 1
                     if found >= max_articles:
                         break
+            if not page_new:
+                break
             page += 1
             time.sleep(random.uniform(1, 3))
         print(f"Selesai scraping Detik.com: {found} artikel ditemukan.")
@@ -51,7 +59,7 @@ class StaticSourceMixin:
         session = requests.Session()
         session.mount('https://', HTTPAdapter(max_retries=Retry(total=3, backoff_factor=1,
                       status_forcelist=[429, 500, 502, 503, 504])))
-        while found < max_articles:
+        while found < max_articles and page <= self.MAX_SEARCH_PAGES and not self._should_stop():
             url = f"https://search.kompas.com/search?q={urllib.parse.quote(keyword)}&page={page}"
             try:
                 response = session.get(url, headers=self.headers, timeout=15)
@@ -64,7 +72,10 @@ class StaticSourceMixin:
                 break
             if not articles:
                 break
+            page_new = 0
             for article in articles:
+                if self._should_stop():
+                    break
                 title = article.find('h2', class_='articleTitle') or article.find('h3', class_='article__title')
                 date = article.find('div', class_='articlePost-date') or article.find('div', class_='article__date')
                 link = (article.find('a', class_='article-link', href=True) or
@@ -73,8 +84,11 @@ class StaticSourceMixin:
                                                          parse_tanggal_id(date.get_text(strip=True)) if date else None,
                                                          start_date, end_date):
                     found += 1
+                    page_new += 1
                     if found >= max_articles:
                         break
+            if not page_new:
+                break
             page += 1
             time.sleep(random.uniform(1, 3))
         print(f"Selesai scraping Kompas.com: {found} artikel ditemukan.")
@@ -83,8 +97,8 @@ class StaticSourceMixin:
                            keyword, start_date, end_date, max_articles, base_url=None):
         print(f"Scraping {platform} untuk keyword: {keyword}")
         found = 0
-        for page in range(1, 6):
-            if found >= max_articles:
+        for page in range(1, min(5, self.MAX_SEARCH_PAGES) + 1):
+            if found >= max_articles or self._should_stop():
                 break
             try:
                 response = requests.get(url_template.format(kw=urllib.parse.quote(keyword), page=page),
@@ -99,6 +113,8 @@ class StaticSourceMixin:
                 break
             page_new = 0
             for row in rows:
+                if self._should_stop():
+                    break
                 title = row.select_one(title_selector)
                 link = title if title and title.name == 'a' else row.find('a', href=True)
                 if not (title and link):

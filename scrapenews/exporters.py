@@ -2,11 +2,24 @@
 
 import os
 import json
+import re
 
 import pandas as pd
 
 
 class ExporterMixin:
+    @staticmethod
+    def _safe_filename_part(value):
+        """Keep user-derived export names inside the chosen output directory."""
+        return re.sub(r'[^A-Za-z0-9_.-]+', '_', str(value)).strip('._')[:80] or 'scraped_media'
+
+    @staticmethod
+    def _safe_spreadsheet_value(value):
+        """Prevent spreadsheet programs from interpreting scraped text as a formula."""
+        if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')):
+            return "'" + value
+        return value
+
     def save_to_csv(self, filename_prefix="scraped_media", output_dir=None, timestamp=None):
         print(f"Jumlah artikel yang dikumpulkan: {len(self.data)}")
         self._sort_data()
@@ -14,16 +27,21 @@ class ExporterMixin:
         # berbeda antara antarmuka dan file yang diunduh.
         columns = ['platform', 'date', 'title', 'url', 'keyword', 'relevance', 'retrieved_via', 'scraped_at']
         rows = self.data
+        spreadsheet_rows = [
+            {column: self._safe_spreadsheet_value(article.get(column)) for column in columns}
+            for article in rows
+        ]
         output_dir = output_dir or self.output_dir
         os.makedirs(output_dir, exist_ok=True)
-        suffix = f"_{timestamp}" if timestamp else ""
+        filename_prefix = self._safe_filename_part(filename_prefix)
+        suffix = f"_{self._safe_filename_part(timestamp)}" if timestamp else ""
         csv_path = os.path.join(output_dir, f"{filename_prefix}{suffix}.csv")
-        pd.DataFrame(rows, columns=columns).to_csv(csv_path, index=False, encoding='utf-8-sig')
+        pd.DataFrame(spreadsheet_rows, columns=columns).to_csv(csv_path, index=False, encoding='utf-8-sig')
         print(f"Data disimpan ke: {csv_path}")
 
         xlsx_path = os.path.join(output_dir, f"{filename_prefix}{suffix}.xlsx")
         try:
-            pd.DataFrame(rows, columns=columns).to_excel(xlsx_path, index=False, sheet_name='Hasil')
+            pd.DataFrame(spreadsheet_rows, columns=columns).to_excel(xlsx_path, index=False, sheet_name='Hasil')
             print(f"Data disimpan ke: {xlsx_path}")
         except Exception as error:
             print(f"Ekspor Excel dilewati ({error}). Jalankan: pip install openpyxl")

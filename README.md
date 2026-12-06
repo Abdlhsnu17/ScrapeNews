@@ -116,6 +116,25 @@ Centang **Hanya artikel dengan tanggal terverifikasi** bila rentang tanggal haru
 > 💡 Di macOS port 5000 dipakai AirPlay, jadi aplikasi ini memakai port **5050**.
 > Ganti port dengan: `PORT=8000 python app.py`
 > Hentikan server dengan `Ctrl + C`.
+> Mode debug dimatikan secara default. Untuk pengembangan lokal, aktifkan dengan
+> `FLASK_DEBUG=1 python app.py`; jangan aktifkan debug pada server yang dapat diakses pengguna lain.
+
+### Menjalankan test
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+Untuk deployment, gunakan satu proses aplikasi untuk worker background bawaan ini. Job tersimpan
+di memori proses dan dibatasi 15 menit (ubah dengan `SCRAPENEWS_MAX_JOB_SECONDS`). Untuk deployment
+multi-worker atau multi-server, pindahkan eksekusi job ke queue bersama seperti Celery/RQ dan simpan
+statusnya di Redis/database.
+Secara default server hanya menjalankan dua job bersamaan dan satu job per browser; ubah batas global
+dengan `SCRAPENEWS_MAX_CONCURRENT_JOBS` bila kapasitas mesin memadai.
+
+Saat production, aplikasi mengharuskan `FLASK_SECRET_KEY` yang stabil dan rahasia, misalnya:
+`FLASK_ENV=production FLASK_SECRET_KEY='nilai-rahasia-panjang' python app.py`. Tambahkan
+`SCRAPENEWS_HTTPS_ONLY=1` bila aplikasi dilayani sepenuhnya melalui HTTPS.
 
 ### B. Tampilan Terminal (CLI)
 

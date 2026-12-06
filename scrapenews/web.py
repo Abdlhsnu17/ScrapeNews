@@ -20,12 +20,31 @@ from .scraper import OnlineMediaScraper
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_DIR = PROJECT_ROOT / "scraped_media_data"
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
+IS_PRODUCTION = os.environ.get("FLASK_ENV", "").lower() == "production"
+configured_secret = os.environ.get("FLASK_SECRET_KEY")
+if IS_PRODUCTION and not configured_secret:
+    raise RuntimeError("FLASK_SECRET_KEY wajib diatur saat FLASK_ENV=production.")
+app.config["SECRET_KEY"] = configured_secret or secrets.token_hex(32)
 RESULT_CACHE = {}
 RESULT_CACHE_TTL = 60 * 60 * 24
 HISTORY_RETENTION_SECONDS = 30 * 24 * 60 * 60
+try:
+    MAX_JOB_SECONDS = max(1, int(os.environ.get("SCRAPENEWS_MAX_JOB_SECONDS", 15 * 60)))
+except ValueError:
+    MAX_JOB_SECONDS = 15 * 60
+try:
+    MAX_CONCURRENT_JOBS = max(1, int(os.environ.get("SCRAPENEWS_MAX_CONCURRENT_JOBS", 2)))
+except ValueError:
+    MAX_CONCURRENT_JOBS = 2
 JOB_LOCK = threading.Lock()
 JOBS = {}
+
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("SCRAPENEWS_HTTPS_ONLY", "0") == "1",
+    MAX_CONTENT_LENGTH=16 * 1024,
+)
 
 # Definisi situs: key -> (label, nama_method, tipe)
 SITES = [
@@ -38,6 +57,23 @@ SITES = [
     ('tempo',    'Tempo.co',         'scrape_tempo',    'browser'),
     ('google_news', 'Google News · berbagai media', 'scrape_google_news', 'aggregator'),
 ]
+
+
+@app.after_request
+def _security_headers(response):
+    """Apply safe browser defaults without preventing external article links."""
+    response.headers.setdefault('Content-Security-Policy',
+                                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                "img-src 'self' data:; connect-src 'self'; base-uri 'self'; "
+                                "form-action 'self'; frame-ancestors 'none'")
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+    response.headers.setdefault('X-Frame-Options', 'DENY')
+    if request.endpoint != 'static':
+        response.headers.setdefault('Cache-Control', 'no-store')
+    if app.config['SESSION_COOKIE_SECURE']:
+        response.headers.setdefault('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+    return response
 
 
 def _cached_result():
@@ -89,13 +125,19 @@ def _csrf_token():
     return session.setdefault("csrf_token", secrets.token_urlsafe(32))
 
 
+def _owner_id():
+    """Return the opaque browser identifier used to isolate saved searches."""
+    return session.setdefault("owner_id", secrets.token_urlsafe(32))
+
+
 def _require_csrf():
     token = request.form.get("csrf_token", "")
-    if not hmac.compare_digest(token, session.get("csrf_token", "")):
+    expected = session.get("csrf_token")
+    if not token or not expected or not hmac.compare_digest(token, expected):
         abort(400, "Permintaan tidak valid. Muat ulang halaman lalu coba lagi.")
 
 
-def _history_entries():
+def _history_entries(owner_id=None):
     """Daftar sesi tersimpan, terbaru terlebih dahulu. Folder/file lama diabaikan."""
     _remove_expired_sessions()
     entries = []
@@ -108,7 +150,8 @@ def _history_entries():
         try:
             with metadata_path.open(encoding="utf-8") as handle:
                 item = json.load(handle)
-            if item.get("session_id") == folder.name and item.get("status") == "completed":
+            if (item.get("session_id") == folder.name and item.get("status") == "completed"
+                    and (owner_id is None or hmac.compare_digest(item.get("owner_id", ""), owner_id))):
                 entries.append(item)
         except (OSError, json.JSONDecodeError):
             continue
@@ -135,7 +178,7 @@ def _remove_expired_sessions():
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def _read_session(session_id):
+def _read_session(session_id, require_owner=True):
     if not re.fullmatch(r"[\w-]+", session_id):
         abort(404)
     metadata_path = OUTPUT_DIR / session_id / "metadata.json"
@@ -145,6 +188,8 @@ def _read_session(session_id):
     except (OSError, json.JSONDecodeError):
         abort(404)
     if result.get("session_id") != session_id:
+        abort(404)
+    if require_owner and not hmac.compare_digest(result.get("owner_id", ""), _owner_id()):
         abort(404)
     return result
 
@@ -175,7 +220,8 @@ def _source_health(history):
 
 def _new_session_id(keyword, now):
     """Create a readable, collision-resistant identifier for a result folder."""
-    safe_prefix = re.sub(r'[^\w-]+', '_', keyword, flags=re.UNICODE).strip('_')[:60] or 'hasil'
+    # Folder names must remain portable even if a query contains long Unicode text.
+    safe_prefix = re.sub(r'[^A-Za-z0-9_-]+', '_', keyword).strip('_')[:40] or 'hasil'
     return f"{safe_prefix}_{now.strftime('%Y%m%d_%H%M%S_%f')}_{secrets.token_urlsafe(9)}"
 
 
@@ -195,14 +241,14 @@ def _result_metrics(results):
 
 
 def _render_index(result=None, history_view=False, job=None):
-    history = _history_entries()
+    history = _history_entries(_owner_id())
     source_health = _source_health(history)
     csrf_token = _csrf_token()
     if result:
         return render_template("index.html", sites=SITES, selected=set(result["selected"]),
                                did_run=True, form=result["form"], results=result["results"],
-                               per_platform=result["per_platform"], csv_name=result["csv_name"],
-                               xlsx_name=result["xlsx_name"], json_name=result.get('json_name'), session_id=result["session_id"],
+                               per_platform=result.get("per_platform", {}), csv_name=result.get("csv_name"),
+                               xlsx_name=result.get("xlsx_name"), json_name=result.get('json_name'), session_id=result["session_id"],
                                scraped_at=result["scraped_at"], history=history,
                                history_view=history_view, csrf_token=csrf_token,
                                sources=result.get('sources', {}), source_health=source_health,
@@ -268,6 +314,7 @@ def scrape():
 
     now = datetime.now(ZoneInfo("Asia/Jakarta"))
     session_id = _new_session_id(keyword, now)
+    owner_id = _owner_id()
     form = {'keyword': keyword, 'start_date': str(start_date),
             'end_date': str(end_date), 'max_articles': max_articles,
             'require_known_dates': request.form.get('require_known_dates') == '1'}
@@ -277,6 +324,7 @@ def scrape():
     }
     job = {
         "session_id": session_id, "status": "running", "created_at": time.time(),
+        "owner_id": owner_id,
         "selected": list(selected), "form": form, "results": [], "per_platform": {},
         "csv_name": None, "xlsx_name": None,
         "json_name": None,
@@ -284,8 +332,13 @@ def scrape():
         "progress": {"completed": 0, "total": len(selected), "current": None},
         "sources": sources, "cancel_requested": False,
     }
-    _write_metadata(session_id, job)
     with JOB_LOCK:
+        active_jobs = [item for item in JOBS.values() if item.get('status') == 'running']
+        if len(active_jobs) >= MAX_CONCURRENT_JOBS:
+            abort(429, "Server sedang memproses jumlah scraping maksimum. Coba lagi sebentar.")
+        if any(item.get('status') == 'running' and item.get('owner_id') == owner_id for item in active_jobs):
+            abort(409, "Selesaikan atau batalkan scraping Anda yang sedang berjalan terlebih dahulu.")
+        _write_metadata(session_id, job)
         JOBS[session_id] = job
     session["active_session_id"] = session_id
     thread = threading.Thread(target=_run_scrape_job,
@@ -305,12 +358,23 @@ def _run_scrape_job(session_id, keyword, start_date, end_date, max_articles):
             if not job:
                 return
             scraper.require_known_dates = bool(job['form'].get('require_known_dates'))
+
+        def should_stop():
+            with JOB_LOCK:
+                current = JOBS.get(session_id)
+                return (not current or current.get('cancel_requested') or
+                        time.time() - current.get('created_at', time.time()) >= MAX_JOB_SECONDS)
+
+        scraper.should_stop = should_stop
         for key, label, method_name, _tipe in SITES:
             should_finish_partial = False
             with JOB_LOCK:
                 job = JOBS.get(session_id)
                 if not job:
                     return
+                if time.time() - job.get('created_at', time.time()) > MAX_JOB_SECONDS:
+                    job.update({'cancel_requested': True,
+                                'error': 'Batas waktu scraping tercapai; hasil sementara disimpan.'})
                 if job.get('cancel_requested'):
                     job['progress']['current'] = None
                     _write_metadata(session_id, job)
@@ -435,7 +499,9 @@ def rerun_history(session_id):
 def delete_history(session_id):
     """Remove one complete archived session, including its exported files."""
     _require_csrf()
-    _read_session(session_id)  # validates the identifier and confirms it exists
+    result = _read_session(session_id)  # validates ownership and confirms it exists
+    if result.get('status') != 'completed':
+        abort(409)
     shutil.rmtree(OUTPUT_DIR / session_id)
     for result_id, result in list(RESULT_CACHE.items()):
         if result.get("session_id") == session_id:

@@ -32,27 +32,32 @@ class OnlineMediaScraper(ArticleCollectionMixin, StaticSourceMixin, DynamicSourc
         self.active_source = None
         self._driver = None
         self._selenium_failed = False
+        self.should_stop = lambda: False
 
 
 def main():
     keyword = input("Masukkan keyword (contoh: teknologi): ")
     start = input("Masukkan tanggal mulai (YYYY-MM-DD): ")
     end = input("Masukkan tanggal akhir (YYYY-MM-DD): ")
-    max_articles = int(input("Masukkan jumlah maksimum artikel per situs (default 50): ") or 50)
     try:
+        if not keyword.strip():
+            raise ValueError("Kata kunci wajib diisi.")
+        max_articles = int(input("Masukkan jumlah maksimum artikel per situs (default 50): ") or 50)
+        if not 1 <= max_articles <= 200:
+            raise ValueError("Jumlah artikel harus antara 1 dan 200.")
         start_date = datetime.strptime(start, '%Y-%m-%d').date()
         end_date = datetime.strptime(end, '%Y-%m-%d').date()
         if start_date > end_date:
             print("Tanggal mulai harus sebelum tanggal akhir.")
             return
-    except ValueError:
-        print("Format tanggal tidak valid. Gunakan YYYY-MM-DD.")
+    except ValueError as error:
+        print(error if str(error) else "Format tanggal tidak valid. Gunakan YYYY-MM-DD.")
         return
 
     scraper = OnlineMediaScraper()
     try:
         for method in ('scrape_detik', 'scrape_kompas', 'scrape_cnn', 'scrape_tempo',
-                       'scrape_liputan6', 'scrape_viva', 'scrape_antara'):
+                       'scrape_liputan6', 'scrape_viva', 'scrape_antara', 'scrape_google_news'):
             getattr(scraper, method)(keyword, start_date, end_date, max_articles)
     finally:
         scraper.close()
