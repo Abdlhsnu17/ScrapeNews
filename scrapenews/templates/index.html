@@ -31,7 +31,17 @@
     </section>
   </section>
   {% endif %}
-  {% if not did_run %}<section class="workspace-panel" id="panel-search">
+  {% if job %}
+  <section class="workspace-panel job-panel" id="scrape-job" data-job-id="{{ job.session_id }}" data-status-url="{{ url_for('scrape_status', session_id=job.session_id) }}">
+    <section class="card job-card" aria-live="polite">
+      {% if job.status == 'failed' %}
+      <div class="job-icon is-failed" aria-hidden="true">!</div><div><div class="eyebrow">Proses berhenti</div><h2>Scraping tidak dapat diselesaikan</h2><p>{{ job.error or 'Terjadi masalah saat mengumpulkan artikel.' }}</p><a class="new-search" href="{{ url_for('index', new=1) }}">Coba pencarian baru</a></div>
+      {% else %}
+      <span class="spinner job-spinner" aria-hidden="true"></span><div class="job-content"><div class="eyebrow">Scraping berjalan</div><h2>Mengumpulkan berita untuk “{{ job.form.keyword }}”</h2><p id="job-status-message">{{ job.progress.completed }} dari {{ job.progress.total }} sumber selesai{% if job.progress.current %} · Memproses {{ job.progress.current }}{% endif %}.</p><div class="job-progress" role="progressbar" aria-label="Kemajuan scraping" aria-valuemin="0" aria-valuemax="{{ job.progress.total }}" aria-valuenow="{{ job.progress.completed }}"><span id="job-progress-bar" style="width: {{ (job.progress.completed / job.progress.total * 100) | round | int if job.progress.total else 0 }}%"></span></div><p class="job-note">Aman untuk refresh halaman—proses tetap berjalan dan hasil akan muncul otomatis.</p></div>
+      {% endif %}
+    </section>
+  </section>
+  {% elif not did_run %}<section class="workspace-panel" id="panel-search">
   <div class="layout">
     <form method="post" action="/scrape" class="card form-card" id="search-form">
       <ol class="search-steps" aria-label="Tahapan pencarian">

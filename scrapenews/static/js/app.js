@@ -56,6 +56,35 @@ if (searchForm) {
   });
 }
 
+const scrapeJob = document.getElementById('scrape-job');
+if (scrapeJob) {
+  const statusUrl = scrapeJob.dataset.statusUrl;
+  const statusMessage = document.getElementById('job-status-message');
+  const progressBar = document.getElementById('job-progress-bar');
+  const progressTrack = progressBar?.parentElement;
+  const refreshStatus = async () => {
+    try {
+      const response = await fetch(statusUrl, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+      if (!response.ok) return;
+      const job = await response.json();
+      if (job.status === 'completed' || job.status === 'failed') {
+        window.location.reload();
+        return;
+      }
+      if (statusMessage && job.progress) {
+        const { completed = 0, total = 0, current } = job.progress;
+        statusMessage.textContent = `${completed} dari ${total} sumber selesai${current ? ` · Memproses ${current}` : ''}.`;
+        if (progressBar) progressBar.style.width = `${total ? (completed / total) * 100 : 0}%`;
+        progressTrack?.setAttribute('aria-valuenow', String(completed));
+      }
+    } catch (_) {
+      // A temporary connection failure must not imply that the background job stopped.
+    }
+  };
+  window.setInterval(refreshStatus, 2000);
+  refreshStatus();
+}
+
   const timeNode = document.getElementById('current-time');
   const dateNode = document.getElementById('current-date');
   const jakartaTime = new Intl.DateTimeFormat('id-ID', {

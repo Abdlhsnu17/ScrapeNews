@@ -2,7 +2,7 @@
 Web UI untuk Scraper Berita Online Indonesia.
 Jalankan:  python app.py   lalu buka http://127.0.0.1:5050
 """
-from flask import Flask, request, render_template, send_from_directory, abort, redirect, url_for, session
+from flask import Flask, request, render_template, send_from_directory, abort, redirect, url_for, session, jsonify
 from datetime import datetime
 import hmac
 import os
@@ -11,6 +11,7 @@ import json
 import secrets
 import shutil
 import time
+import threading
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -22,6 +23,8 @@ app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
 RESULT_CACHE = {}
 RESULT_CACHE_TTL = 60 * 60 * 24
+JOB_LOCK = threading.Lock()
+JOBS = {}
 
 # Definisi situs: key -> (label, nama_method, tipe)
 SITES = [
@@ -44,6 +47,30 @@ def _cached_result():
             RESULT_CACHE.pop(key, None)
     result_id = session.get("result_id")
     return RESULT_CACHE.get(result_id)
+
+
+def _write_metadata(session_id, payload):
+    """Persist a job/result so a browser refresh can recover its state."""
+    session_dir = OUTPUT_DIR / session_id
+    session_dir.mkdir(parents=True, exist_ok=True)
+    temporary = session_dir / "metadata.tmp"
+    with temporary.open("w", encoding="utf-8") as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=2)
+    temporary.replace(session_dir / "metadata.json")
+
+
+def _active_job():
+    """Return the current browser's job, including one that survived a refresh."""
+    session_id = session.get("active_session_id")
+    if not session_id:
+        return None
+    metadata_path = OUTPUT_DIR / session_id / "metadata.json"
+    try:
+        with metadata_path.open(encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        session.pop("active_session_id", None)
+        return None
 
 
 def _csrf_token():
@@ -69,7 +96,7 @@ def _history_entries():
         try:
             with metadata_path.open(encoding="utf-8") as handle:
                 item = json.load(handle)
-            if item.get("session_id") == folder.name:
+            if item.get("session_id") == folder.name and item.get("status") == "completed":
                 entries.append(item)
         except (OSError, json.JSONDecodeError):
             continue
@@ -90,7 +117,7 @@ def _read_session(session_id):
     return result
 
 
-def _render_index(result=None, history_view=False):
+def _render_index(result=None, history_view=False, job=None):
     history = _history_entries()
     csrf_token = _csrf_token()
     if result:
@@ -106,14 +133,20 @@ def _render_index(result=None, history_view=False):
     return render_template("index.html", sites=SITES, selected=selected,
                            did_run=False, form=draft, results=[], per_platform={},
                            csv_name=None, xlsx_name=None, history=history, history_view=False,
-                           csrf_token=csrf_token)
+                           csrf_token=csrf_token, job=job)
 
 
 @app.route('/')
 def index():
     if request.args.get('new') == '1':
         session.pop('result_id', None)
+        session.pop('active_session_id', None)
         return redirect(url_for('index'))
+    active_job = _active_job()
+    if active_job:
+        if active_job.get("status") == "completed":
+            return _render_index(active_job)
+        return _render_index(job=active_job)
     return _render_index(_cached_result())
 
 
@@ -140,42 +173,81 @@ def scrape():
     except ValueError:
         max_articles = 5
 
+    safe_prefix = re.sub(r'[^\w-]+', '_', keyword, flags=re.UNICODE).strip('_')[:60] or 'hasil'
+    now = datetime.now(ZoneInfo("Asia/Jakarta"))
+    session_id = f"{safe_prefix}_{now.strftime('%Y%m%d_%H%M%S_%f')}"
+    form = {'keyword': keyword, 'start_date': str(start_date),
+            'end_date': str(end_date), 'max_articles': max_articles}
+    job = {
+        "session_id": session_id, "status": "running", "created_at": time.time(),
+        "selected": list(selected), "form": form, "results": [], "per_platform": {},
+        "csv_name": None, "xlsx_name": None,
+        "scraped_at": now.strftime('%Y-%m-%d %H:%M:%S WIB'),
+        "progress": {"completed": 0, "total": len(selected), "current": None},
+    }
+    _write_metadata(session_id, job)
+    with JOB_LOCK:
+        JOBS[session_id] = job
+    session["active_session_id"] = session_id
+    thread = threading.Thread(target=_run_scrape_job,
+                              args=(session_id, keyword, start_date, end_date, max_articles),
+                              daemon=True)
+    thread.start()
+    return redirect(url_for("index"))
+
+
+def _run_scrape_job(session_id, keyword, start_date, end_date, max_articles):
+    """Run independently from the HTTP request so a refresh cannot cancel it."""
     scraper = OnlineMediaScraper()
     try:
         for key, label, method_name, _tipe in SITES:
+            with JOB_LOCK:
+                job = JOBS.get(session_id)
+                if not job:
+                    return
+                selected = set(job["selected"])
+                if key in selected:
+                    job["progress"]["current"] = label
+                    _write_metadata(session_id, job)
             if key in selected:
                 getattr(scraper, method_name)(keyword, start_date, end_date, max_articles)
+                with JOB_LOCK:
+                    job["progress"]["completed"] += 1
+                    job["progress"]["current"] = None
+                    _write_metadata(session_id, job)
+        with JOB_LOCK:
+            job = JOBS[session_id]
+            for article in scraper.data:
+                article['scraped_at'] = job["scraped_at"]
+            exported_files = scraper.save_to_csv("hasil", output_dir=str(OUTPUT_DIR / session_id))
+            per_platform = {}
+            for article in scraper.data:
+                per_platform[article['platform']] = per_platform.get(article['platform'], 0) + 1
+            job.update({"status": "completed", "results": scraper.data, "per_platform": per_platform,
+                        "csv_name": "hasil.csv" if exported_files["csv"] else None,
+                        "xlsx_name": "hasil.xlsx" if exported_files["xlsx"] else None})
+            job["progress"]["current"] = None
+            _write_metadata(session_id, job)
+    except Exception as error:
+        with JOB_LOCK:
+            job = JOBS.get(session_id)
+            if job:
+                job.update({"status": "failed", "error": str(error), "results": []})
+                job["progress"]["current"] = None
+                _write_metadata(session_id, job)
     finally:
         scraper.close()
 
-    safe_prefix = re.sub(r'[^\w-]+', '_', keyword, flags=re.UNICODE).strip('_')[:60] or 'hasil'
-    now = datetime.now(ZoneInfo("Asia/Jakarta"))
-    scraped_at = now.strftime('%Y-%m-%d %H:%M:%S WIB')
-    session_id = f"{safe_prefix}_{now.strftime('%Y%m%d_%H%M%S_%f')}"
-    session_dir = OUTPUT_DIR / session_id
-    session_dir.mkdir(parents=True, exist_ok=False)
-    for article in scraper.data:
-        article['scraped_at'] = scraped_at
-    exported_files = scraper.save_to_csv("hasil", output_dir=str(session_dir))
 
-    per_platform = {}
-    for a in scraper.data:
-        per_platform[a['platform']] = per_platform.get(a['platform'], 0) + 1
-
-    form = {'keyword': keyword, 'start_date': str(start_date),
-            'end_date': str(end_date), 'max_articles': max_articles}
-    result_id = secrets.token_urlsafe(24)
-    RESULT_CACHE[result_id] = {
-        "created_at": time.time(), "selected": list(selected), "form": form,
-        "results": scraper.data, "per_platform": per_platform,
-        "csv_name": "hasil.csv" if exported_files["csv"] else None,
-        "xlsx_name": "hasil.xlsx" if exported_files["xlsx"] else None,
-        "session_id": session_id, "scraped_at": scraped_at,
-    }
-    with (session_dir / "metadata.json").open("w", encoding="utf-8") as handle:
-        json.dump(RESULT_CACHE[result_id], handle, ensure_ascii=False, indent=2)
-    session["result_id"] = result_id
-    return redirect(url_for("index"))
+@app.route('/scrape-status/<session_id>')
+def scrape_status(session_id):
+    if session_id != session.get("active_session_id"):
+        abort(404)
+    job = _active_job()
+    if not job:
+        abort(404)
+    return jsonify({"status": job.get("status"), "progress": job.get("progress", {}),
+                    "error": job.get("error")})
 
 
 @app.route('/history/<session_id>')
@@ -190,6 +262,7 @@ def rerun_history(session_id):
     result = _read_session(session_id)
     session["search_draft"] = {**result["form"], "selected": result["selected"]}
     session.pop('result_id', None)
+    session.pop('active_session_id', None)
     return redirect(url_for('index'))
 
 
@@ -204,6 +277,8 @@ def delete_history(session_id):
             RESULT_CACHE.pop(result_id, None)
     if _cached_result() is None:
         session.pop('result_id', None)
+    if session.get('active_session_id') == session_id:
+        session.pop('active_session_id', None)
     return redirect(url_for('index'))
 
 
