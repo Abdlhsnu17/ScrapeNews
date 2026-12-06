@@ -118,6 +118,28 @@ class ArticleCollectionTests(unittest.TestCase):
         # It has fewer results than requested, but cannot request page 3.
         self.assertEqual(get.call_count, 2)
 
+    def test_static_scraper_continues_past_pages_outside_the_date_range(self):
+        scraper = OnlineMediaScraper()
+
+        def response_for(article_number, published):
+            response = Mock()
+            response.raise_for_status.return_value = None
+            response.text = (
+                f'<article><h3 class="media__title">Teknologi nasional {article_number}</h3>'
+                f'<span class="media__date">{published}</span>'
+                f'<a href="https://example.test/article-{article_number}"></a></article>'
+            )
+            return response
+
+        with patch.object(scraper, 'MAX_SEARCH_PAGES', 2), \
+             patch('scrapenews.sources.static.requests.get', side_effect=[
+                 response_for(1, '1 Januari 2026'), response_for(2, '1 Januari 2021'),
+             ]) as get, patch('scrapenews.sources.static.time.sleep'):
+            scraper.scrape_detik('teknologi', date(2021, 1, 1), date(2021, 1, 31), max_articles=3)
+
+        self.assertEqual(get.call_count, 2)
+        self.assertEqual([article['date'] for article in scraper.data], ['2021-01-01'])
+
     def test_history_and_download_require_the_owner_browser(self):
         with TemporaryDirectory() as directory:
             previous_output = web.OUTPUT_DIR

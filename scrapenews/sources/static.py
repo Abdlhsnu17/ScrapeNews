@@ -30,7 +30,6 @@ class StaticSourceMixin:
                 break
             if not articles:
                 break
-            page_new = 0
             for article in articles:
                 if self._should_stop():
                     break
@@ -44,11 +43,11 @@ class StaticSourceMixin:
                 if self._add_article('Detik.com', title_tag.get_text(strip=True), link_tag['href'], keyword,
                                      parse_tanggal_id(date_text), start_date, end_date):
                     found += 1
-                    page_new += 1
                     if found >= max_articles:
                         break
-            if not page_new:
-                break
+            # Do not stop just because this page has no article in the selected
+            # period.  Search pages normally start with recent articles, so that
+            # would make historical searches stop at page one.
             page += 1
             time.sleep(random.uniform(1, 3))
         print(f"Selesai scraping Detik.com: {found} artikel ditemukan.")
@@ -72,7 +71,6 @@ class StaticSourceMixin:
                 break
             if not articles:
                 break
-            page_new = 0
             for article in articles:
                 if self._should_stop():
                     break
@@ -84,11 +82,9 @@ class StaticSourceMixin:
                                                          parse_tanggal_id(date.get_text(strip=True)) if date else None,
                                                          start_date, end_date):
                     found += 1
-                    page_new += 1
                     if found >= max_articles:
                         break
-            if not page_new:
-                break
+            # Continue through the configured page limit for historical ranges.
             page += 1
             time.sleep(random.uniform(1, 3))
         print(f"Selesai scraping Kompas.com: {found} artikel ditemukan.")
@@ -111,7 +107,6 @@ class StaticSourceMixin:
             rows = BeautifulSoup(response.text, 'html.parser').select(row_selector)
             if not rows:
                 break
-            page_new = 0
             for row in rows:
                 if self._should_stop():
                     break
@@ -127,11 +122,8 @@ class StaticSourceMixin:
                                      parse_tanggal_id(date.get_text(' ', strip=True)) if date else None,
                                      start_date, end_date):
                     found += 1
-                    page_new += 1
                     if found >= max_articles:
                         break
-            if not page_new:
-                break
             time.sleep(random.uniform(1, 3))
         print(f"Selesai scraping {platform}: {found} artikel ditemukan.")
 

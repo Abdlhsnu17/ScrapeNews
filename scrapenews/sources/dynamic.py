@@ -68,7 +68,6 @@ class DynamicSourceMixin:
                     for anchor in current.find_elements(By.CSS_SELECTOR, 'a[href]')))
             except Exception:
                 pass
-            page_new = 0
             for anchor in driver.find_elements(By.CSS_SELECTOR, 'a[href]'):
                 if found >= max_articles or self._should_stop():
                     break
@@ -94,9 +93,8 @@ class DynamicSourceMixin:
                     pass
                 if self._add_article(platform, title, href, keyword, article_date, start_date, end_date):
                     found += 1
-                    page_new += 1
-            if not page_new:
-                break
+            # A page of newer articles is not evidence that older pages have no
+            # matches.  Keep scanning up to the configured limit.
         print(f"Selesai scraping {platform}: {found} artikel ditemukan.")
         return found
 
