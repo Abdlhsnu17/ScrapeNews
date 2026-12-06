@@ -24,6 +24,7 @@ class StaticSourceMixin:
                 articles = BeautifulSoup(response.text, 'html.parser').find_all('article')
             except Exception as error:
                 print(f"Error saat scraping Detik.com: {error}")
+                self._record_source_error(error)
                 break
             if not articles:
                 break
@@ -59,6 +60,7 @@ class StaticSourceMixin:
                 articles = soup.find_all('div', class_='articleItem') or soup.find_all('div', class_='article__item')
             except Exception as error:
                 print(f"Error saat scraping Kompas.com: {error}")
+                self._record_source_error(error)
                 break
             if not articles:
                 break
@@ -90,6 +92,7 @@ class StaticSourceMixin:
                 response.raise_for_status()
             except Exception as error:
                 print(f"Error saat scraping {platform}: {error}")
+                self._record_source_error(error)
                 break
             rows = BeautifulSoup(response.text, 'html.parser').select(row_selector)
             if not rows:

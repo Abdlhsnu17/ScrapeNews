@@ -103,7 +103,8 @@ class DynamicSourceMixin:
     def _scrape_js_or_google(self, platform, template, pattern, domain, keyword, start_date, end_date, max_articles):
         found = self._scrape_js_site(platform, template, keyword, start_date, end_date, max_articles, pattern)
         if not found:
-            self.scrape_google_news(keyword, start_date, end_date, max_articles, site_domain=domain)
+            self.scrape_google_news(keyword, start_date, end_date, max_articles, site_domain=domain,
+                                    retrieved_via='google_news_fallback')
 
     def scrape_cnn(self, keyword, start_date, end_date, max_articles=50):
         self._scrape_js_or_google('CNNIndonesia.com', 'https://www.cnnindonesia.com/search/?query={kw}&page={page}',
@@ -117,7 +118,8 @@ class DynamicSourceMixin:
         self._scrape_js_or_google('Liputan6.com', 'https://www.liputan6.com/search?q={kw}&page={page}',
             r'liputan6\.com/[^/]+/read/\d+/', 'liputan6.com', keyword, start_date, end_date, max_articles)
 
-    def scrape_google_news(self, keyword, start_date, end_date, max_articles=50, site_domain=None):
+    def scrape_google_news(self, keyword, start_date, end_date, max_articles=50, site_domain=None,
+                           retrieved_via='google_news'):
         print(f"Scraping Google News untuk keyword: {keyword}")
         filter_ = f" site:{site_domain}" if site_domain else ''
         query = f"{keyword}{filter_} after:{start_date.isoformat()} before:{(end_date + timedelta(days=1)).isoformat()}"
@@ -128,6 +130,7 @@ class DynamicSourceMixin:
             root = ElementTree.fromstring(response.content)
         except Exception as error:
             print(f"Google News tidak dapat diakses: {error}")
+            self._record_source_error(error)
             return
         found = 0
         for item in root.findall('./channel/item'):
@@ -143,6 +146,6 @@ class DynamicSourceMixin:
             source = item.find('source')
             platform = (source.text or '').strip() if source is not None else 'Google News'
             if self._add_article(platform, (item.findtext('title') or '').strip(), (item.findtext('link') or '').strip(),
-                                 keyword, article_date, start_date, end_date):
+                                 keyword, article_date, start_date, end_date, retrieved_via=retrieved_via):
                 found += 1
         print(f"Selesai scraping Google News: {found} artikel ditemukan.")

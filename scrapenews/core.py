@@ -1,6 +1,7 @@
 """Logika bersama untuk memvalidasi, menyaring, dan menyimpan artikel."""
 
 import re
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 
 class ArticleCollectionMixin:
@@ -9,9 +10,39 @@ class ArticleCollectionMixin:
         'the', 'a', 'an', 'of', 'in', 'on', 'for', 'to',
     }
 
+    def _record_source_error(self, error, source=None):
+        """Keep an operational error for the job UI without aborting other sources."""
+        key = source or getattr(self, 'active_source', None)
+        if key:
+            self.source_errors[key] = str(error)
+
     @staticmethod
     def _tokenize(text):
         return [token for token in re.findall(r'\w+', text.lower()) if len(token) > 1]
+
+    @staticmethod
+    def _query_groups(keyword):
+        """Parse a small, explicit query language without changing ordinary searches.
+
+        ``ekonomi digital`` means both terms, ``ekonomi OR teknologi`` means
+        either branch, quoted text is a phrase, and ``-iklan`` excludes a term.
+        """
+        groups, current = [], []
+        for part in re.findall(r'"[^"]+"|\S+', keyword.lower()):
+            if part == 'or':
+                if current:
+                    groups.append(current)
+                    current = []
+                continue
+            excluded = part.startswith('-') and len(part) > 1
+            value = part[1:] if excluded else part
+            phrase = value.startswith('"') and value.endswith('"')
+            value = value.strip('"')
+            if value:
+                current.append((value, excluded, phrase))
+        if current:
+            groups.append(current)
+        return groups
 
     def relevance(self, title, keyword):
         title_lower, keyword_lower = title.lower(), keyword.lower().strip()
@@ -19,14 +50,22 @@ class ArticleCollectionMixin:
             return 0.0
         if keyword_lower in title_lower:
             return 1.0
-        keyword_tokens = [token for token in self._tokenize(keyword) if token not in self.STOPWORDS]
-        if not keyword_tokens:
-            return 1.0 if keyword_lower in title_lower else None
         title_tokens = set(self._tokenize(title))
-        present = [token for token in keyword_tokens if token in title_tokens]
-        if len(present) < len(keyword_tokens):
-            return None
-        return round(0.6 + 0.35 * (len(present) / len(keyword_tokens)), 2)
+        scores = []
+        for group in self._query_groups(keyword):
+            positives = []
+            group_matches = True
+            for value, excluded, phrase in group:
+                matches = value in title_lower if phrase else value in title_tokens
+                if excluded and matches:
+                    group_matches = False
+                    break
+                if not excluded:
+                    positives.append(matches)
+            if group_matches and positives and all(positives):
+                # A complete branch is relevant; a phrase has slightly higher confidence.
+                scores.append(0.95 if any(phrase for _value, excluded, phrase in group if not excluded) else 0.9)
+        return max(scores, default=None)
 
     @staticmethod
     def _clean_title(title):
@@ -36,14 +75,28 @@ class ArticleCollectionMixin:
 
     @staticmethod
     def _norm_url(url):
-        return url.split('#')[0].rstrip('/').lower()
+        """Normalize URLs while preserving content-defining query parameters.
 
-    def _add_article(self, platform, title, url, keyword, article_date, start_date, end_date):
+        News aggregators often attach ``utm_*``/click identifiers; those must
+        not turn one article into several rows.
+        """
+        parsed = urlsplit(url)
+        query = [(key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+                 if not (key.lower().startswith('utm_') or key.lower() in {
+                     'gclid', 'fbclid', 'mc_cid', 'mc_eid', 'ref', 'referrer'
+                 })]
+        return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(),
+                           parsed.path.rstrip('/').lower(), urlencode(sorted(query)), '')).lower()
+
+    def _add_article(self, platform, title, url, keyword, article_date, start_date, end_date,
+                     retrieved_via='portal'):
         title = self._clean_title(title)
         if len(title) < 5 or not url:
             return False
         score = self.relevance(title, keyword)
-        if score is None or (article_date is not None and not start_date <= article_date.date() <= end_date):
+        if score is None or (getattr(self, 'require_known_dates', False) and article_date is None):
+            return False
+        if article_date is not None and not start_date <= article_date.date() <= end_date:
             return False
         key = self._norm_url(url)
         if key in self.seen_urls:
@@ -52,6 +105,7 @@ class ArticleCollectionMixin:
         self.data.append({
             'platform': platform, 'date': article_date.date().isoformat() if article_date else 'N/A',
             'title': title, 'url': url, 'keyword': keyword, 'relevance': score,
+            'retrieved_via': retrieved_via,
         })
         return True
 

@@ -23,6 +23,7 @@ app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
 RESULT_CACHE = {}
 RESULT_CACHE_TTL = 60 * 60 * 24
+HISTORY_RETENTION_SECONDS = 30 * 24 * 60 * 60
 JOB_LOCK = threading.Lock()
 JOBS = {}
 
@@ -67,10 +68,20 @@ def _active_job():
     metadata_path = OUTPUT_DIR / session_id / "metadata.json"
     try:
         with metadata_path.open(encoding="utf-8") as handle:
-            return json.load(handle)
+            job = json.load(handle)
     except (OSError, json.JSONDecodeError):
         session.pop("active_session_id", None)
         return None
+    # Threads are process-local. A persisted running job after a server restart
+    # cannot progress, so surface an honest terminal state instead of polling forever.
+    if job.get('status') == 'running':
+        with JOB_LOCK:
+            if job.get('session_id') not in JOBS:
+                job.update({'status': 'interrupted',
+                            'error': 'Server dihentikan atau dimulai ulang saat scraping berjalan.'})
+                job.get('progress', {})['current'] = None
+                _write_metadata(job['session_id'], job)
+    return job
 
 
 def _csrf_token():
@@ -86,6 +97,7 @@ def _require_csrf():
 
 def _history_entries():
     """Daftar sesi tersimpan, terbaru terlebih dahulu. Folder/file lama diabaikan."""
+    _remove_expired_sessions()
     entries = []
     if not OUTPUT_DIR.is_dir():
         return entries
@@ -103,6 +115,26 @@ def _history_entries():
     return sorted(entries, key=lambda item: item.get("scraped_at", ""), reverse=True)
 
 
+def _remove_expired_sessions():
+    """Hapus sesi selesai yang telah disimpan lebih dari 30 hari."""
+    if not OUTPUT_DIR.is_dir():
+        return
+    cutoff = time.time() - HISTORY_RETENTION_SECONDS
+    for folder in OUTPUT_DIR.iterdir():
+        metadata_path = folder / "metadata.json"
+        if not folder.is_dir() or not metadata_path.is_file():
+            continue
+        try:
+            with metadata_path.open(encoding="utf-8") as handle:
+                item = json.load(handle)
+            created_at = float(item.get("created_at", 0))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            continue
+        if (item.get("session_id") == folder.name and item.get("status") != "running"
+                and created_at < cutoff):
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def _read_session(session_id):
     if not re.fullmatch(r"[\w-]+", session_id):
         abort(404)
@@ -117,23 +149,72 @@ def _read_session(session_id):
     return result
 
 
+def _source_health(history):
+    """Ringkas reliabilitas sumber dari maksimal 20 sesi terakhir yang tersimpan."""
+    labels = {key: label for key, label, _method, _type in SITES}
+    health = {key: {'key': key, 'label': label, 'attempts': 0, 'completed': 0,
+                    'empty': 0, 'failed': 0, 'fallbacks': 0, 'articles': 0, 'total_seconds': 0}
+              for key, label in labels.items()}
+    for entry in history[:20]:
+        for key, source in entry.get('sources', {}).items():
+            if key not in health:
+                continue
+            item = health[key]
+            item['attempts'] += 1
+            status = source.get('status')
+            if status in ('completed', 'empty', 'failed'):
+                item[status] += 1
+            item['articles'] += int(source.get('articles') or 0)
+            item['fallbacks'] += source.get('retrieved_via') == 'google_news_fallback'
+            item['total_seconds'] += float(source.get('duration_seconds') or 0)
+    entries = [item for item in health.values() if item['attempts']]
+    for item in entries:
+        item['average_seconds'] = round(item['total_seconds'] / item['attempts'], 1)
+    return entries
+
+
+def _new_session_id(keyword, now):
+    """Create a readable, collision-resistant identifier for a result folder."""
+    safe_prefix = re.sub(r'[^\w-]+', '_', keyword, flags=re.UNICODE).strip('_')[:60] or 'hasil'
+    return f"{safe_prefix}_{now.strftime('%Y%m%d_%H%M%S_%f')}_{secrets.token_urlsafe(9)}"
+
+
+def _result_metrics(results):
+    """Return compact, presentation-ready indicators for a result set."""
+    total = len(results)
+    methods = {'portal': 0, 'google_news': 0, 'google_news_fallback': 0}
+    for article in results:
+        methods[article.get('retrieved_via', 'portal')] = methods.get(article.get('retrieved_via', 'portal'), 0) + 1
+    return {
+        'total': total,
+        'dated': sum(article.get('date') not in (None, '', 'N/A') for article in results),
+        'sources': len({article.get('platform') for article in results if article.get('platform')}),
+        'direct': methods['portal'], 'google_news': methods['google_news'],
+        'fallback': methods['google_news_fallback'],
+    }
+
+
 def _render_index(result=None, history_view=False, job=None):
     history = _history_entries()
+    source_health = _source_health(history)
     csrf_token = _csrf_token()
     if result:
         return render_template("index.html", sites=SITES, selected=set(result["selected"]),
                                did_run=True, form=result["form"], results=result["results"],
                                per_platform=result["per_platform"], csv_name=result["csv_name"],
-                               xlsx_name=result["xlsx_name"], session_id=result["session_id"],
+                               xlsx_name=result["xlsx_name"], json_name=result.get('json_name'), session_id=result["session_id"],
                                scraped_at=result["scraped_at"], history=history,
-                               history_view=history_view, csrf_token=csrf_token)
+                               history_view=history_view, csrf_token=csrf_token,
+                               sources=result.get('sources', {}), source_health=source_health,
+                               partial=result.get('partial', False),
+                               result_metrics=_result_metrics(result['results']))
     draft = session.pop("search_draft", None) or {}
     default_selected = {'detik', 'kompas', 'viva', 'antara'}
     selected = set(draft.pop("selected", default_selected))
     return render_template("index.html", sites=SITES, selected=selected,
                            did_run=False, form=draft, results=[], per_platform={},
-                           csv_name=None, xlsx_name=None, history=history, history_view=False,
-                           csrf_token=csrf_token, job=job)
+                           csv_name=None, xlsx_name=None, json_name=None, history=history, history_view=False,
+                           csrf_token=csrf_token, job=job, source_health=source_health, partial=False)
 
 
 @app.route('/')
@@ -150,10 +231,22 @@ def index():
     return _render_index(_cached_result())
 
 
+@app.get('/api/source-health')
+def source_health_api():
+    """Expose local source reliability metrics for lightweight automation."""
+    history = _history_entries()
+    return jsonify({
+        'generated_at': datetime.now(ZoneInfo('Asia/Jakarta')).isoformat(),
+        'completed_sessions': len(history),
+        'sources': _source_health(history),
+    })
+
+
 @app.route('/scrape', methods=['GET', 'POST'])
 def scrape():
     if request.method == 'GET':
         return redirect(url_for('index'))
+    _require_csrf()
 
     keyword = (request.form.get('keyword') or '').strip()
     selected = set(request.form.getlist('site')) & {site[0] for site in SITES}
@@ -173,17 +266,23 @@ def scrape():
     except ValueError:
         max_articles = 5
 
-    safe_prefix = re.sub(r'[^\w-]+', '_', keyword, flags=re.UNICODE).strip('_')[:60] or 'hasil'
     now = datetime.now(ZoneInfo("Asia/Jakarta"))
-    session_id = f"{safe_prefix}_{now.strftime('%Y%m%d_%H%M%S_%f')}"
+    session_id = _new_session_id(keyword, now)
     form = {'keyword': keyword, 'start_date': str(start_date),
-            'end_date': str(end_date), 'max_articles': max_articles}
+            'end_date': str(end_date), 'max_articles': max_articles,
+            'require_known_dates': request.form.get('require_known_dates') == '1'}
+    sources = {
+        key: {'label': label, 'type': tipe, 'status': 'pending', 'articles': 0, 'retrieved_via': None}
+        for key, label, _method, tipe in SITES if key in selected
+    }
     job = {
         "session_id": session_id, "status": "running", "created_at": time.time(),
         "selected": list(selected), "form": form, "results": [], "per_platform": {},
         "csv_name": None, "xlsx_name": None,
+        "json_name": None,
         "scraped_at": now.strftime('%Y-%m-%d %H:%M:%S WIB'),
         "progress": {"completed": 0, "total": len(selected), "current": None},
+        "sources": sources, "cancel_requested": False,
     }
     _write_metadata(session_id, job)
     with JOB_LOCK:
@@ -199,35 +298,62 @@ def scrape():
 def _run_scrape_job(session_id, keyword, start_date, end_date, max_articles):
     """Run independently from the HTTP request so a refresh cannot cancel it."""
     scraper = OnlineMediaScraper()
+    job = None
     try:
+        with JOB_LOCK:
+            job = JOBS.get(session_id)
+            if not job:
+                return
+            scraper.require_known_dates = bool(job['form'].get('require_known_dates'))
         for key, label, method_name, _tipe in SITES:
+            should_finish_partial = False
             with JOB_LOCK:
                 job = JOBS.get(session_id)
                 if not job:
                     return
-                selected = set(job["selected"])
-                if key in selected:
-                    job["progress"]["current"] = label
+                if job.get('cancel_requested'):
+                    job['progress']['current'] = None
                     _write_metadata(session_id, job)
+                    should_finish_partial = True
+                else:
+                    selected = set(job["selected"])
+                    if key in selected:
+                        job["progress"]["current"] = label
+                        job['sources'][key]['status'] = 'running'
+                        job['sources'][key]['started_at'] = time.time()
+                        _write_metadata(session_id, job)
+            if should_finish_partial:
+                _finish_scrape_job(session_id, scraper, partial=True)
+                return
             if key in selected:
-                getattr(scraper, method_name)(keyword, start_date, end_date, max_articles)
+                before = len(scraper.data)
+                error = None
+                try:
+                    scraper.active_source = key
+                    getattr(scraper, method_name)(keyword, start_date, end_date, max_articles)
+                except Exception as exc:
+                    # Kegagalan satu portal tidak boleh membatalkan hasil dari portal lain.
+                    error = str(exc)
+                error = error or scraper.source_errors.get(key)
                 with JOB_LOCK:
                     job["progress"]["completed"] += 1
                     job["progress"]["current"] = None
+                    source = job['sources'][key]
+                    source['articles'] = len(scraper.data) - before
+                    source['duration_seconds'] = round(time.time() - source.get('started_at', time.time()), 1)
+                    source['status'] = 'failed' if error else ('completed' if source['articles'] else 'empty')
+                    if error:
+                        source['error'] = error
+                    elif any(item.get('retrieved_via') == 'google_news_fallback'
+                             for item in scraper.data[before:]):
+                        source['retrieved_via'] = 'google_news_fallback'
+                    else:
+                        source['retrieved_via'] = 'portal'
                     _write_metadata(session_id, job)
         with JOB_LOCK:
-            job = JOBS[session_id]
-            for article in scraper.data:
-                article['scraped_at'] = job["scraped_at"]
-            exported_files = scraper.save_to_csv("hasil", output_dir=str(OUTPUT_DIR / session_id))
-            per_platform = {}
-            for article in scraper.data:
-                per_platform[article['platform']] = per_platform.get(article['platform'], 0) + 1
-            job.update({"status": "completed", "results": scraper.data, "per_platform": per_platform,
-                        "csv_name": "hasil.csv" if exported_files["csv"] else None,
-                        "xlsx_name": "hasil.xlsx" if exported_files["xlsx"] else None})
-            job["progress"]["current"] = None
-            _write_metadata(session_id, job)
+            job = JOBS.get(session_id)
+            partial = bool(job and job.get('cancel_requested'))
+        _finish_scrape_job(session_id, scraper, partial=partial)
     except Exception as error:
         with JOB_LOCK:
             job = JOBS.get(session_id)
@@ -239,6 +365,31 @@ def _run_scrape_job(session_id, keyword, start_date, end_date, max_articles):
         scraper.close()
 
 
+def _finish_scrape_job(session_id, scraper, partial=False):
+    """Persist all collected articles, including a safe partial result on cancel."""
+    with JOB_LOCK:
+        job = JOBS.get(session_id)
+        if not job:
+            return
+        for article in scraper.data:
+            article['scraped_at'] = job['scraped_at']
+        job['progress']['current'] = None
+    exported_files = scraper.save_to_csv('hasil', output_dir=str(OUTPUT_DIR / session_id))
+    per_platform = {}
+    for article in scraper.data:
+        per_platform[article['platform']] = per_platform.get(article['platform'], 0) + 1
+    with JOB_LOCK:
+        job = JOBS.get(session_id)
+        if not job:
+            return
+        job.update({'status': 'completed', 'results': scraper.data, 'per_platform': per_platform,
+                    'csv_name': 'hasil.csv' if exported_files['csv'] else None,
+                    'xlsx_name': 'hasil.xlsx' if exported_files['xlsx'] else None,
+                    'json_name': 'hasil.json' if exported_files['json'] else None,
+                    'partial': partial})
+        _write_metadata(session_id, job)
+
+
 @app.route('/scrape-status/<session_id>')
 def scrape_status(session_id):
     if session_id != session.get("active_session_id"):
@@ -247,7 +398,21 @@ def scrape_status(session_id):
     if not job:
         abort(404)
     return jsonify({"status": job.get("status"), "progress": job.get("progress", {}),
-                    "error": job.get("error")})
+                    "sources": job.get('sources', {}), "error": job.get("error")})
+
+
+@app.post('/scrape-cancel/<session_id>')
+def cancel_scrape(session_id):
+    _require_csrf()
+    if session_id != session.get('active_session_id'):
+        abort(404)
+    with JOB_LOCK:
+        job = JOBS.get(session_id)
+        if not job or job.get('status') != 'running':
+            abort(409)
+        job['cancel_requested'] = True
+        _write_metadata(session_id, job)
+    return redirect(url_for('index'))
 
 
 @app.route('/history/<session_id>')
@@ -285,7 +450,7 @@ def delete_history(session_id):
 @app.route('/download/<session_id>/<filename>')
 def download(session_id, filename):
     _read_session(session_id)
-    if filename not in {'hasil.csv', 'hasil.xlsx'}:
+    if filename not in {'hasil.csv', 'hasil.xlsx', 'hasil.json'}:
         abort(404)
     return send_from_directory(OUTPUT_DIR / session_id, filename, as_attachment=True)
 

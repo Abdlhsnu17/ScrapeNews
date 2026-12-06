@@ -1,6 +1,6 @@
 # 📰 Scraper Berita Online Indonesia
 
-Aplikasi Python untuk mengumpulkan artikel berita dari berbagai portal berita online Indonesia berdasarkan **kata kunci** dan **rentang tanggal**, lalu menyimpan hasilnya ke file **CSV**, **Excel**, dan **TXT**.
+Aplikasi Python untuk mengumpulkan artikel berita dari berbagai portal berita online Indonesia berdasarkan **kata kunci** dan **rentang tanggal**, lalu menyimpan hasilnya ke file **CSV**, **Excel**, **JSON**, dan **TXT**.
 
 Tersedia dua cara pakai:
 - 🖥️ **Web** (`app.py`) — tampilan browser, pilih portal, lihat tabel, tombol Download CSV
@@ -107,7 +107,11 @@ Langkah di halaman web:
 3. Atur **Maks. artikel / situs**
 4. Centang **portal** yang ingin di-scrape
 5. Klik **🔍 Mulai Scraping**
-6. Hasil muncul sebagai tabel → klik **⬇️ Download CSV**
+6. Tinjau status sumber, kualitas hasil, lalu unduh **CSV**, **Excel**, atau **JSON**
+
+Tips pencarian: gunakan tanda kutip untuk frasa persis (`"ekonomi digital"`), `OR` untuk
+alternatif (`ekonomi OR teknologi`), dan awalan `-` untuk mengecualikan kata (`teknologi -iklan`).
+Centang **Hanya artikel dengan tanggal terverifikasi** bila rentang tanggal harus ketat.
 
 > 💡 Di macOS port 5000 dipakai AirPlay, jadi aplikasi ini memakai port **5050**.
 > Ganti port dengan: `PORT=8000 python app.py`
@@ -138,14 +142,20 @@ printf 'teknologi\n2020-01-01\n2026-12-31\n5\n' | python main.py
 
 ## 📊 Hasil / Output
 
-Setiap kali dijalankan, aplikasi membuat **dua file** di dalam folder `scraped_media_data/`:
+Setiap kali dijalankan, aplikasi membuat file hasil di dalam folder `scraped_media_data/`:
 
 | File | Isi | Kegunaan |
 |------|-----|----------|
 | `<keyword>_<tanggal>_<jam>.csv` | Data lengkap | Dibuka di Excel / Google Sheets / analisis data |
+| `<keyword>_<tanggal>_<jam>.xlsx` | Data lengkap | Dibuka di Microsoft Excel / spreadsheet |
+| `<keyword>_<tanggal>_<jam>.json` | Data terstruktur lengkap | Otomasi / pemrosesan Python |
 | `<keyword>_<tanggal>_<jam>.txt` | Daftar judul bernomor | Dibaca cepat langsung |
 
 Contoh nama: `teknologi_20260725_111323.csv`
+
+Untuk pemantauan lokal berbasis script, buka `GET /api/source-health`. Endpoint ini
+mengembalikan ringkasan keberhasilan, kegagalan, fallback, dan durasi rata-rata sumber
+dari maksimal 20 sesi terakhir.
 
 **Kolom pada CSV:**
 
@@ -156,6 +166,9 @@ Contoh nama: `teknologi_20260725_111323.csv`
 | `title` | Judul artikel |
 | `url` | Link artikel |
 | `keyword` | Keyword yang dicari |
+| `relevance` | Skor kecocokan judul terhadap query |
+| `retrieved_via` | Asal hasil: portal langsung, Google News, atau fallback |
+| `scraped_at` | Waktu pengumpulan hasil |
 
 **Contoh isi CSV:**
 
@@ -196,7 +209,7 @@ open scraped_media_data/*.csv
 | `ModuleNotFoundError: No module named 'flask'` / `requests` | Belum install / venv belum aktif. Jalankan `pip install -r requirements.txt` |
 | `Port 5050 is in use` | Ganti port: `PORT=8000 python app.py` |
 | Portal 🟠 (CNN/Liputan6/Tempo) hasilnya 0 | Chrome belum terpasang, atau situs membatasi bot. Portal 🟢 tetap jalan. |
-| CSV hanya berisi `No articles found` | Tidak ada artikel cocok. Coba keyword lebih umum atau perlebar rentang tanggal. |
+| File hasil hanya berisi header | Tidak ada artikel cocok. Coba keyword lebih umum atau perlebar rentang tanggal. |
 | Tanggal artikel tampil `N/A` | Wajar untuk portal 🟠 — tanggal tidak tersedia dari hasil render. |
 | Kolom `title` ada koma tapi CSV tetap rapi | Aman — judul otomatis dibungkus tanda kutip sesuai standar CSV. |
 

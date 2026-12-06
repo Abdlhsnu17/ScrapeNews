@@ -27,6 +27,9 @@ class OnlineMediaScraper(ArticleCollectionMixin, StaticSourceMixin, DynamicSourc
             'Accept-Language': 'en-US,en;q=0.5',
         }
         self.seen_urls = set()
+        self.require_known_dates = False
+        self.source_errors = {}
+        self.active_source = None
         self._driver = None
         self._selenium_failed = False
 
