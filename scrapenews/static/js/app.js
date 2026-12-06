@@ -23,6 +23,29 @@ const showToast = (message, { type = 'info', title, duration = 5000 } = {}) => {
 };
 window.showToast = showToast;
 
+// Keep a notification when an action navigates to another page.  A regular
+// toast would be removed together with the current document before it is seen.
+const queuedToastKey = 'scrapenews:queued-toast';
+const queueToast = (message, options = {}) => {
+  try {
+    sessionStorage.setItem(queuedToastKey, JSON.stringify({ message, options }));
+  } catch (_) {
+    // The action itself must still work if browser storage is unavailable.
+  }
+};
+const showQueuedToast = () => {
+  try {
+    const queued = sessionStorage.getItem(queuedToastKey);
+    if (!queued) return;
+    sessionStorage.removeItem(queuedToastKey);
+    const { message, options } = JSON.parse(queued);
+    if (typeof message === 'string') showToast(message, options);
+  } catch (_) {
+    sessionStorage.removeItem(queuedToastKey);
+  }
+};
+showQueuedToast();
+
 const searchForm = document.getElementById('search-form');
 if (searchForm) {
   const sourceChecks = [...searchForm.querySelectorAll('input[name="site"]')];
@@ -80,6 +103,7 @@ if (searchForm) {
     submitButton.setAttribute('aria-label', 'Pencarian sedang berjalan');
     submitButton.innerHTML = '<span class="spinner spinner-button" aria-hidden="true"></span><span class="button-label">Mengumpulkan artikel dari portal yang dipilih. Proses dapat memerlukan waktu.</span>';
     searchForm.setAttribute('aria-busy', 'true');
+    queueToast('Pencarian sedang diproses. Statusnya akan diperbarui otomatis.', { type: 'info', title: 'Pencarian dimulai' });
   });
 }
 
@@ -95,6 +119,14 @@ if (scrapeJob) {
       if (!response.ok) return;
       const job = await response.json();
       if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled' || job.status === 'interrupted') {
+        const messages = {
+          completed: ['Pencarian selesai. Hasil dan file ekspor sudah siap.', { type: 'success', title: 'Pencarian selesai' }],
+          failed: ['Pencarian tidak dapat diselesaikan. Silakan coba lagi.', { type: 'error', title: 'Pencarian gagal', duration: 6500 }],
+          cancelled: ['Pencarian dihentikan. Hasil parsial tetap tersedia bila ada.', { type: 'warning', title: 'Pencarian dihentikan' }],
+          interrupted: ['Proses terputus karena server dimulai ulang.', { type: 'error', title: 'Proses terputus', duration: 6500 }]
+        };
+        const [message, options] = messages[job.status];
+        queueToast(message, options);
         window.location.reload();
         return;
       }
@@ -122,8 +154,36 @@ document.querySelectorAll('[data-delete-history]').forEach(form => {
   });
 });
 deleteHistoryDialog?.addEventListener('close', () => {
-  if (deleteHistoryDialog.returnValue === 'confirm' && pendingDeleteForm) pendingDeleteForm.submit();
+  if (deleteHistoryDialog.returnValue === 'confirm' && pendingDeleteForm) {
+    queueToast('Riwayat pencarian beserta file ekspornya telah dihapus.', { type: 'success', title: 'Riwayat dihapus' });
+    pendingDeleteForm.submit();
+  }
   pendingDeleteForm = null;
+});
+
+document.querySelectorAll('.history-rerun').forEach(button => {
+  button.closest('form')?.addEventListener('submit', () => {
+    queueToast('Parameter pencarian telah dimuat. Anda dapat menyesuaikannya sebelum mencari ulang.', { type: 'info', title: 'Pencarian diulangi' });
+  });
+});
+
+document.querySelectorAll('[data-history-open]').forEach(link => {
+  link.addEventListener('click', () => {
+    queueToast('Arsip hasil pencarian dibuka.', { type: 'info', title: 'Riwayat dibuka', duration: 3200 });
+  });
+});
+
+document.querySelectorAll('.article-link[data-article-open]').forEach(link => {
+  link.addEventListener('click', () => {
+    showToast('Artikel akan dibuka di tab baru.', { type: 'info', title: 'Membuka artikel', duration: 3200 });
+  });
+});
+
+document.querySelectorAll('.dl').forEach(link => {
+  link.addEventListener('click', () => {
+    const format = link.textContent.replace(/^\s*↓\s*/, '').trim() || 'file';
+    showToast(`Unduhan ${format} sedang dimulai.`, { type: 'success', title: 'File disiapkan', duration: 3500 });
+  });
 });
 
   const timeNode = document.getElementById('current-time');
