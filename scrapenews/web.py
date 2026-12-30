@@ -78,8 +78,8 @@ def _security_headers(response):
 
 @app.route('/favicon.ico')
 def favicon():
-    """Serve the existing SVG favicon at the conventional browser path."""
-    return send_from_directory(app.static_folder, 'images/favicon.svg', mimetype='image/svg+xml')
+    """Serve the app's ICO favicon at the conventional browser path."""
+    return send_from_directory(app.static_folder, 'images/favicon.ico', mimetype='image/vnd.microsoft.icon')
 
 
 def _cached_result():
