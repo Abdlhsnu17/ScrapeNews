@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
 
 :root { color-scheme:light; --ink:#17243b; --muted:#6d7890; --line:#e4e9f2; --paper:#fff; --canvas:#f6f8fc; --navy:#14213d; --violet:#6558e8; --violet-dark:#4e42cf; --violet-soft:#f0efff; --shadow:0 14px 42px rgba(26,40,76,.08); }
 * { box-sizing:border-box; } body { min-width:320px; margin:0; background:radial-gradient(circle at 88% 0,#e9e7ff 0,transparent 23rem),var(--canvas); color:var(--ink); font-family:"DM Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; font-size:14px; line-height:1.5; }

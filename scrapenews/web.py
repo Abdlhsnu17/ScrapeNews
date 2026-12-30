@@ -76,6 +76,12 @@ def _security_headers(response):
     return response
 
 
+@app.route('/favicon.ico')
+def favicon():
+    """Serve the existing SVG favicon at the conventional browser path."""
+    return send_from_directory(app.static_folder, 'images/favicon.svg', mimetype='image/svg+xml')
+
+
 def _cached_result():
     """Return this browser's latest result, discarding expired server-side data."""
     now = time.time()
